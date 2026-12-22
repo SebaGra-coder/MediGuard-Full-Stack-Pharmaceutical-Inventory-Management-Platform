@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
+import { dateOnlyFromValue, differenceInCalendarDays, getDateStringInTimeZone } from '@/lib/date-time.mjs';
 import { GuestOverlay } from "@/components/GuestOverlay";
 import AddMedicationModal from "@/components/modals/AddMedicationModal";
 import EditMedicationModal from "@/components/modals/EditMedicationModal";
@@ -31,10 +31,10 @@ const Button = ({ children, onClick, variant = "primary", className = "", type =
 // --- FUNZIONI HELPER ---
 const getDaysUntilExpiry = (expiryDate) => {
   if (!expiryDate) return 999;
-  const today = new Date();
-  const expiry = new Date(expiryDate);
-  const diffTime = expiry.getTime() - today.getTime();
-  return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  const calendarExpiry = dateOnlyFromValue(expiryDate);
+  return calendarExpiry
+    ? differenceInCalendarDays(getDateStringInTimeZone(), calendarExpiry)
+    : 999;
 };
 
 const getMedicineStatus = (med, totalQtyOverride = null) => {
@@ -49,7 +49,7 @@ const getMedicineStatus = (med, totalQtyOverride = null) => {
   const qtyPercent = (qtyToCheck / maxQty) * 100;
 
   if (med.quantita_rimanente <= 0) return "terminated";
-  if (days <= 0) return "expired";
+  if (days < 0) return "expired";
   if (days <= 30) return "expiring";
   
   // "Low" status is now based on the aggregate quantity
@@ -141,16 +141,6 @@ export default function Inventario({ isAuthenticated: initialAuth = false }) {
     checkAuth();
   }, [fetchData]);
 
-  const handleLogout = async () => {
-    try {
-      await fetch('/api/auth/logout', { method: 'POST' });
-      setIsUserAuthenticated(false);
-      setCurrentUser(null);
-      window.location.href = '/Pages/Autenticazione';
-    } catch (err) {
-      console.error("Errore logout", err);
-    }
-  };
 
   const handleSuccess = (message) => {
       fetchData(currentUser.id_utente);
@@ -271,9 +261,9 @@ export default function Inventario({ isAuthenticated: initialAuth = false }) {
                         <div className={styles.expiryContainer}>
                            <div className={styles.expiryDate}>
                               <Icons.Calendar className={`${styles.iconSm} ${daysLeft < 30 ? styles.iconRose : styles.iconSlate}`} />
-                              <span className={styles.expiryText}>{new Date(medicine.data_scadenza).toLocaleDateString("it-IT")}</span>
+                              <span className={styles.expiryText}>{new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeZone: 'UTC' }).format(new Date(medicine.data_scadenza))}</span>
                            </div>
-                           {daysLeft < 90 && (<span className={`${styles.expiryWarning} ${daysLeft < 30 ? styles.textRose600 : styles.textAmber600}`}>{daysLeft <= 0 ? "Scaduto!" : `Scade tra ${daysLeft} gg`}</span>)}
+                           {daysLeft < 90 && (<span className={`${styles.expiryWarning} ${daysLeft < 30 ? styles.textRose600 : styles.textAmber600}`}>{daysLeft < 0 ? "Scaduto!" : `Scade tra ${daysLeft} gg`}</span>)}
                         </div>
                       </div>
                     </div>

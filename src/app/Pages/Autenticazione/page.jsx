@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useToast } from "@/hooks/useToast";
 import Link from "next/link";
@@ -11,7 +11,7 @@ function AuthContent({ onLogin }) {
   const searchParams = useSearchParams();
   const router = useRouter();
   
-  const [isLogin, setIsLogin] = useState(true);
+  const isLogin = searchParams.get("mode") !== "register";
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const { showToast, ToastComponent } = useToast();
@@ -24,12 +24,6 @@ function AuthContent({ onLogin }) {
     confirmPassword: "",
     dob: "",
   }); 
-
-  useEffect(() => {
-    const mode = searchParams.get("mode");
-    setIsLogin(mode !== "register");
-  }, [searchParams]);
-
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -54,12 +48,10 @@ function AuthContent({ onLogin }) {
           }),
         });
 
-        const data = await res.json();
-
         if (res.ok) {
           if (onLogin) onLogin();
           // Redirect alla HomePage o dove preferisci
-          window.location.href = "/Pages/HomePage";
+          router.replace("/Pages/HomePage");
         } else {
           showToast("Errore durante il login", "error");
         }
@@ -78,11 +70,9 @@ function AuthContent({ onLogin }) {
           }),
         });
 
-        const data = await res.json();
-
         if (res.ok) {
           showToast("Registrazione effettuata con successo!", "success");
-          setIsLogin(true); // Passa alla modalità login
+          router.replace("/Pages/Autenticazione"); // Torna alla modalità login
         } else {
           showToast("Errore durante la registrazione", "error");
         }
@@ -309,7 +299,7 @@ function AuthContent({ onLogin }) {
               </span>{" "}
               <button
                 type="button"
-                onClick={() => setIsLogin(!isLogin)}
+                onClick={() => router.push(isLogin ? "/Pages/Autenticazione?mode=register" : "/Pages/Autenticazione")}
                 className={styles.switchButton}
               >
                 {isLogin ? "Registrati" : "Accedi"}

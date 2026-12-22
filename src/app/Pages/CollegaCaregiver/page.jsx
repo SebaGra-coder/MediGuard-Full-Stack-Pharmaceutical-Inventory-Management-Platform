@@ -3,6 +3,7 @@
 'use client';
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { useToast } from "@/hooks/useToast";
 import styles from "./CollegaCaregiver.module.css";
 import { Icons } from "@/components/ui/Icons";
@@ -47,6 +48,7 @@ export default function CollegaCaregiver({ isAuthenticated: initialAuth = false 
   const [inputCode, setInputCode] = useState("");
   // Hook per mostrare notifiche a comparsa (Toast)
   const { showToast, ToastComponent } = useToast();
+  const router = useRouter();
 
   // Effetto iniziale: Verifica l'autenticazione chiamando l'API /api/auth/me
   useEffect(() => {
@@ -61,17 +63,6 @@ export default function CollegaCaregiver({ isAuthenticated: initialAuth = false 
     };
     checkAuth();
   }, []);
-
-  // Funzione per gestire il logout (resetta stato e reindirizza)
-  const handleLogout = async () => {
-    try {
-      await fetch('/api/auth/logout', { method: 'POST' });
-      setIsUserAuthenticated(false);
-      window.location.href = '/Pages/Autenticazione';
-    } catch (err) {
-      console.error("Errore logout", err);
-    }
-  };
 
   // Funzione per generare un nuovo codice di abbinamento (Flusso Caregiver)
   const generateCode = async () => {
@@ -119,7 +110,7 @@ export default function CollegaCaregiver({ isAuthenticated: initialAuth = false 
           setInputCode("");
           setTimeout(() => {
              // Reindirizza alla home dopo il successo
-             window.location.href = '/Pages/HomePage';
+             router.push('/Pages/HomePage');
           }, 2000);
         } else {
           showToast(data.message || "Codice non valido", "error");
@@ -173,7 +164,7 @@ export default function CollegaCaregiver({ isAuthenticated: initialAuth = false 
                   <p className={styles.roleDescription}>Diventa caregiver per un familiare o paziente</p>
                   
                   <ul className={styles.featureList}>
-                    <li className={styles.featureItem}><Icons.Eye className={`${styles.iconLarge} ${styles.tealText}`}/> Monitora l'aderenza terapeutica</li>
+                    <li className={styles.featureItem}><Icons.Eye className={`${styles.iconLarge} ${styles.tealText}`}/> Monitora l&apos;aderenza terapeutica</li>
                     <li className={styles.featureItem}><Icons.Bell className={`${styles.iconLarge} ${styles.tealText}`}/> Ricevi alert per mancate assunzioni</li>
                     <li className={styles.featureItem}><Icons.Smartphone className={`${styles.iconLarge} ${styles.tealText}`}/> Gestisci terapie da remoto</li>
                   </ul>
@@ -194,7 +185,7 @@ export default function CollegaCaregiver({ isAuthenticated: initialAuth = false 
                   <p className={styles.roleDescription}>Collega un caregiver per monitorare la tua salute</p>
                   
                   <ul className={styles.featureList}>
-                    <li className={styles.featureItem}><Icons.Users className={`${styles.iconLarge} ${styles.orangeText}`}/> Un familiare ti terrà d'occhio</li>
+                    <li className={styles.featureItem}><Icons.Users className={`${styles.iconLarge} ${styles.orangeText}`}/> Un familiare ti terrà d&apos;occhio</li>
                     <li className={styles.featureItem}><Icons.Bell className={`${styles.iconLarge} ${styles.orangeText}`}/> Mai più farmaci dimenticati</li>
                     <li className={styles.featureItem}><Icons.Shield className={`${styles.iconLarge} ${styles.orangeText}`}/> Maggiore sicurezza quotidiana</li>
                   </ul>

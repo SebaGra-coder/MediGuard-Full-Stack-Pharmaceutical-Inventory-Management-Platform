@@ -47,6 +47,8 @@ export default function Ricerca({ isAuthenticated: initialAuth = false }) {
     checkAuth();
 
     if (searchQuery.length < 3) {
+      // Pulizia intenzionale dei risultati quando il testo non è ancora una query valida.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setRisultati([]);
       setHasSearched(false);
       return;
@@ -89,17 +91,6 @@ export default function Ricerca({ isAuthenticated: initialAuth = false }) {
         .catch(err => console.error("Error fetching allergies", err));
     }
   }, [currentUser]);
-
-  const handleLogout = async () => {
-    try {
-      await fetch('/api/auth/logout', { method: 'POST' });
-      setIsUserAuthenticated(false);
-      setCurrentUser(null);
-      window.location.href = '/Pages/Autenticazione';
-    } catch (err) {
-      console.error("Errore logout", err);
-    }
-  };
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -181,7 +172,7 @@ export default function Ricerca({ isAuthenticated: initialAuth = false }) {
                   Scansiona barcode
                 </button>
                 <span>•</span>
-                <span>Esempio: "Tachipirina", "Paracetamolo"</span>
+                <span>Esempio: &quot;Tachipirina&quot;, &quot;Paracetamolo&quot;</span>
               </div>
             </div>
           </div>
@@ -286,7 +277,7 @@ export default function Ricerca({ isAuthenticated: initialAuth = false }) {
               </div>
               <h3 className={styles.cardTitle} style={{textAlign: 'center', marginBottom: '0.5rem'}}>Nessun risultato trovato</h3>
               <p className={styles.subtitle} style={{textAlign: 'center', fontSize: '0.875rem'}}>
-                Prova con un altro termine di ricerca o verifica l'ortografia.
+                Prova con un altro termine di ricerca o verifica l&apos;ortografia.
               </p>
             </div>
           )}
@@ -301,7 +292,7 @@ export default function Ricerca({ isAuthenticated: initialAuth = false }) {
                   </div>
                   <h3 className={styles.cardTitle} style={{marginBottom: '0.5rem', fontSize: '1rem'}}>Database Ufficiale</h3>
                   <p className={styles.subtitle} style={{fontSize: '0.875rem'}}>
-                    Dati provenienti direttamente dall'Agenzia Italiana del Farmaco
+                    Dati provenienti direttamente dall&apos;Agenzia Italiana del Farmaco
                   </p>
                 </div>
                 <div className={`${styles.featureCard} ${styles.featureCardGreen}`}>

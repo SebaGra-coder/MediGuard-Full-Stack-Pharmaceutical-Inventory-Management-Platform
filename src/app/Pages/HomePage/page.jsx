@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useState, useEffect, useCallback } from "react";
-import { Navbar } from "@/components/layout/Navbar";
 import AddMedicationModal from "@/components/modals/AddMedicationModal";
 import AddTherapyModal from "@/components/modals/AddTherapyModal";
 import styles from "./HomePage.module.css";
 import { Icons } from "@/components/ui/Icons";
+import { addCalendarDays, getDateStringInTimeZone, getStartOfDayUtc, getTimeStringInTimeZone } from '@/lib/date-time.mjs';
 
 // --- UTILS PER STILI ---
 const getStatusStyles = (status) => {
@@ -44,8 +44,7 @@ const getMedicineStatus = (med) => {
     return "ok";
 };
 
-export default function Dashboard({ isAuthenticated: initialAuth = false }) {
-    const [isUserAuthenticated, setIsUserAuthenticated] = useState(initialAuth);
+export default function Dashboard() {
     const [isAuthChecking, setIsAuthChecking] = useState(true);
     const [currentUser, setCurrentUser] = useState(null);
     const [inventoryStats, setInventoryStats] = useState({ total: 0, low: 0, expiring: 0 });
@@ -66,7 +65,6 @@ export default function Dashboard({ isAuthenticated: initialAuth = false }) {
             const authRes = await fetch('/api/auth/me');
             const authData = await authRes.json();
 
-            setIsUserAuthenticated(authData.isAuthenticated);
             setIsAuthChecking(false);
 
             if (!authData.isAuthenticated || !authData.user) {
@@ -121,9 +119,9 @@ export default function Dashboard({ isAuthenticated: initialAuth = false }) {
             const therapiesJson = await therapiesResponse.json();
             const therapies = therapiesJson.data || [];
 
-            const today = new Date();
-            const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-            const endOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+            const todayDate = getDateStringInTimeZone();
+            const startOfDay = getStartOfDayUtc(todayDate);
+            const endOfDay = getStartOfDayUtc(addCalendarDays(todayDate, 1));
 
             let todaysIntakes = [];
 
@@ -140,7 +138,7 @@ export default function Dashboard({ isAuthenticated: initialAuth = false }) {
 
                             todaysIntakes.push({
                                 id: assunzione.id_evento,
-                                time: scheduledDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                                time: getTimeStringInTimeZone(scheduledDate),
                                 medicine: therapy.farmaco?.farmaco?.denominazione || therapy.nome_utilita || "Farmaco",
                                 dose: therapy.dose_singola || "Dose",
                                 unit: therapy.farmaco?.farmaco?.unita_misura || "Unità",
@@ -196,18 +194,10 @@ export default function Dashboard({ isAuthenticated: initialAuth = false }) {
     }, []);
 
     useEffect(() => {
+        // Loader asincrono: gli aggiornamenti di stato avvengono dopo le richieste HTTP.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         initDashboard();
     }, [initDashboard]);
-
-    const handleLogout = async () => {
-        try {
-            await fetch('/api/auth/logout', { method: 'POST' });
-            setIsUserAuthenticated(false);
-            window.location.href = '/Pages/Autenticazione'; // Reindirizza al login
-        } catch (err) {
-            console.error("Errore logout", err);
-        }
-    };
 
     const takenCount = todaySchedule.filter(s => s.status === "taken").length;
 

@@ -1,50 +1,96 @@
+let cachedPushConfig = null;
+
+export async function preloadPushConfig() {
+  try {
+    const response = await fetch('/api/notifications/config', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Configurazione notifiche non disponibile.');
+    cachedPushConfig = await response.json();
+    return cachedPushConfig;
+  } catch (error) {
+    cachedPushConfig = { enabled: false, publicKey: null };
+    console.error('Precaricamento configurazione Web Push non riuscito:', error);
+    return cachedPushConfig;
+  }
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  return Uint8Array.from([...rawData].map((character) => character.charCodeAt(0)));
+}
+
 export async function subscribeUserToPush() {
-    // Controllo preliminare per connessioni non sicure (es. IP locale su mobile)
-    if (typeof window !== 'undefined' && !window.isSecureContext) {
-      alert("Le notifiche push richiedono una connessione sicura (HTTPS). Se stai testando da mobile su rete locale, usa il Port Forwarding o un tunnel sicuro (es. ngrok).");
+  if (typeof window === 'undefined') return false;
+
+  if (!window.isSecureContext) {
+    alert('Le notifiche push richiedono una connessione sicura HTTPS (localhost è consentito per lo sviluppo).');
+    return false;
+  }
+
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    alert('Il tuo browser non supporta le notifiche push.');
+    return false;
+  }
+
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      alert('Devi consentire le notifiche per riceverle.');
       return false;
     }
 
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-      alert("Il tuo browser non supporta le notifiche push.");
+    const authResponse = await fetch('/api/auth/me', { cache: 'no-store' });
+    if (!authResponse.ok) throw new Error('Impossibile verificare la sessione.');
+    const authData = await authResponse.json();
+    if (!authData.isAuthenticated) {
+      alert('Devi effettuare l’accesso per attivare le notifiche.');
       return false;
     }
-  
-    try {
-          // 1. Registra il Service Worker
-          const registration = await navigator.serviceWorker.register('/sw.js');  
-      // 2. Chiedi il permesso all'utente (appare il popup del browser)
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        alert("Devi consentire le notifiche per riceverle.");
-        return false;
-      }
-  
-      // 3. Ottieni la sottoscrizione dal browser
-      // NOTA: Devi mettere la tua VAPID PUBLIC KEY qui sotto!
-      const subscription = await registration.pushManager.subscribe({
+
+    const pushConfig = cachedPushConfig || await preloadPushConfig();
+    if (!pushConfig.enabled || !pushConfig.publicKey) {
+      throw new Error('Le notifiche push non sono configurate su questo server.');
+    }
+
+    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    let subscription = await registration.pushManager.getSubscription();
+    const expectedApplicationKey = urlBase64ToUint8Array(pushConfig.publicKey);
+    const currentApplicationKey = subscription?.options?.applicationServerKey;
+    const sameApplicationKey = currentApplicationKey &&
+      currentApplicationKey.byteLength === expectedApplicationKey.byteLength &&
+      expectedApplicationKey.every((value, index) => value === new Uint8Array(currentApplicationKey)[index]);
+
+    if (subscription && !sameApplicationKey) {
+      await subscription.unsubscribe();
+      subscription = null;
+    }
+
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: "BEZC-gx9nl0jyDYQMxEaYzc7Kexjur-T4IhxjoY-H81TPNH8tqhk9xBxQxGmaYzCfot63mRqIgf45fsAVUKCS5Y" 
+        applicationServerKey: expectedApplicationKey
       });
-  
-      // 4. CHIAMATA ALLA TUA API (Ecco il collegamento!)
-      // Recuperiamo l'ID utente chiamando prima /api/auth/me per sicurezza
-      const authRes = await fetch('/api/auth/me');
-      const authData = await authRes.json();
-      const userId = authData.user?.id_utente;
-  
-      if (!userId) return false;
-  
-      await fetch('/api/subscribe', { // Assicurati che il percorso API sia corretto
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subscription, userId }),
-      });
-  
-      return true;
-  
-    } catch (error) {
-      console.error("Errore attivazione notifiche:", error);
-      return false;
     }
+
+    const response = await fetch('/api/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ subscription: subscription.toJSON() })
+    });
+
+    if (!response.ok) {
+      const errorBody = await response.json().catch(() => ({}));
+      throw new Error(errorBody.error || `Registrazione notifiche fallita (${response.status}).`);
+    }
+
+    const result = await response.json();
+    if (!result.success) throw new Error(result.error || 'Registrazione notifiche non riuscita.');
+    return true;
+  } catch (error) {
+    console.error('Errore attivazione notifiche:', error);
+    alert(error.message || 'Impossibile attivare le notifiche.');
+    return false;
   }
+}

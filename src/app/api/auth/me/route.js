@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(request) {
+export async function GET() {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get('session_token');
@@ -63,7 +63,7 @@ export async function GET(request) {
         user: { ...utente, ruolo } 
       }, { status: 200 });
 
-    } catch (err) {
+    } catch {
       // Token non valido o scaduto
       return NextResponse.json({ isAuthenticated: false }, { status: 200 });
     }

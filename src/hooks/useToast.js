@@ -10,7 +10,7 @@ export const useToast = () => {
   }, []);
 
   const ToastComponent = () => (
-    <Toast message={toast.message} type={toast.type} onClose={() => setToast({ message: null, type: null })} />
+    <Toast message={toast.message} type={toast.type} />
   );
 
   return { showToast, ToastComponent };

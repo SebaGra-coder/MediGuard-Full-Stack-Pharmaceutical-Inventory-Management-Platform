@@ -1,0 +1,6 @@
+# Replace app.example.com with a domain whose DNS A/AAAA records point to this server.
+# Caddy will automatically request and renew a publicly trusted TLS certificate.
+app.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:3000
+}

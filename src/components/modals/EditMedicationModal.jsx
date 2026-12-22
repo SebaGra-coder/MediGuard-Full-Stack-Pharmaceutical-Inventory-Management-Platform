@@ -48,6 +48,7 @@ export default function EditMedicationModal({ isOpen, onClose, medicine, onSucce
 
     useEffect(() => {
         if (isOpen && medicine) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect -- Refresh the editable draft when the selected medicine/modal changes.
             setFormData({
                 quantita: medicine.quantita_rimanente,
                 scadenza: medicine.data_scadenza ? new Date(medicine.data_scadenza).toISOString().split('T')[0] : "",

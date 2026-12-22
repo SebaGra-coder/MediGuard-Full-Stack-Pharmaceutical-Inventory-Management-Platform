@@ -2,17 +2,17 @@
 // a differenza dei Server Components (default) che vengono eseguiti solo sul server.
 'use client';
 
+import { dateOnlyFromValue, differenceInCalendarDays, getDateStringInTimeZone, getTimeStringInTimeZone } from '@/lib/date-time.mjs';
+
 // --- IMPORTAZIONI ---
 
 // Hook di React per la gestione dello stato e degli effetti collaterali
-import { useState, useEffect } from "react"; 
+import { useState, useEffect, useCallback, cloneElement } from "react";
 // Componenti e hook di navigazione di Next.js
 
-// Link: Componente per navigazione dichiarativa. Scorrimento fluido e prefetching automatico.
+// useParams: Hook per leggere il parametro dinamico dell'assistito dalla URL.
+import { useParams } from "next/navigation";
 import Link from "next/link";
-// useParams: Hook per leggere i parametri dinamici dell'URL. Permette di ottenere l'id dell'assistito dalla URL.
-// useRouter: Hook per navigazione imperativa via codice. Permette di reindirizzare.
-import { useParams, useRouter } from "next/navigation";
 // Componenti UI generali
 import { GuestOverlay } from "@/components/GuestOverlay";
 // Modali per la gestione dei farmaci (CRUD)
@@ -73,7 +73,6 @@ const Badge = ({ children, variant = "default" }) => {
 export default function AssistitoDetail() {
   // --- HOOKS DI NAVIGAZIONE ---
   const params = useParams();
-  const router = useRouter();
   const patientId = params.id;
 
   // --- STATO AUTENTICAZIONE ---
@@ -86,37 +85,39 @@ export default function AssistitoDetail() {
   const [modalState, setModalState] = useState({ type: null, data: null });
 
   // --- DATI TERAPIE (Custom Hook) ---
-  const { therapyPlans, fetchTherapies, isLoading: isTherapyLoading } = useTherapies();
+  const { therapyPlans, fetchTherapies } = useTherapies();
 
   // --- STATO ALLERGIE ---
   const [allergies, setAllergies] = useState([]);
   const [availableAllergens, setAvailableAllergens] = useState([]);
 
   // Recupera le allergie specifiche dell'assistito dal database
-  const fetchAllergies = async () => {
+  const fetchAllergies = useCallback(async () => {
     try {
       const res = await fetch(`/api/CRUD-allergia-utente?id_utente=${patientId}`);
       const json = await res.json();
       if (json.success) setAllergies(json.data);
     } catch (err) { console.error(err); }
-  };
+  }, [patientId]);
 
   // Recupera la lista completa degli allergeni disponibili per la selezione
-  const fetchAllergens = async () => {
+  const fetchAllergens = useCallback(async () => {
     try {
       const res = await fetch(`/api/visualizza-allergeni`);
       const json = await res.json();
       if (json.success) setAvailableAllergens(json.data);
     } catch (err) { console.error(err); }
-  };
+  }, []);
 
   // Effetto collaterale: Carica i dati delle allergie quando l'utente seleziona la tab "Profilo e Allergie"
   useEffect(() => {
     if (activeTab === "Profilo e Allergie") {
+      // Le funzioni aggiornano lo stato solo dopo le rispettive risposte HTTP.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       fetchAllergies();
       fetchAllergens();
     }
-  }, [activeTab, patientId]);
+  }, [activeTab, fetchAllergies, fetchAllergens]);
 
   // Gestisce l'eliminazione di un'allergia: chiede conferma e chiama l'API DELETE
   const handleDeleteAllergy = async (id) => {
@@ -153,60 +154,63 @@ export default function AssistitoDetail() {
   };
 
   // Funzione principale di inizializzazione: verifica autenticazione e carica i dati iniziali in 5 step:
-  const initPage = async () => {
+  const initPage = useCallback(async () => {
     try {
       // 1. Verifica se l'utente (Caregiver) è autenticato
       const authRes = await fetch('/api/auth/me');
       const authData = await authRes.json();
       setIsUserAuthenticated(authData.isAuthenticated);
 
-      if (authData.isAuthenticated) {
-        // 2. Recupera i dati dell'account del Caregiver
-        const resAccount = await fetch('/api/RUD-account?me');
-        const userData = await resAccount.json();
-
-        // 3. Cerca la relazione specifica con l'assistito richiesto (tramite ID URL)
-        const relazione = userData.caregiver?.find(r => r.id_assistito === patientId);
-        const infoPaziente = relazione?.assistito;
-
-        if (!infoPaziente) {
-          console.error("Assistito non trovato o non collegato");
-          // Interrompe il caricamento se l'assistito non è associato a questo caregiver
-          setData(prev => ({ ...prev, loading: false }));
-          return;
-        }
-
-        fetchTherapies(patientId);
-
-        // 4. Recupera le assunzioni programmate per la data odierna
-        const oggi = new Date().toISOString().split('T')[0];
-        const resAssunzioni = await fetch(`/api/assunzione?id_utente=${patientId}&data_programmata=${oggi}`);
-        const assunzioniData = await resAssunzioni.json();
-
-        // Ordina le assunzioni per orario
-        const sortedAssunzioni = (assunzioniData.data || []).sort((a, b) => 
-          new Date(a.data_programmata) - new Date(b.data_programmata)
-        );
-
-        // 5. Recupera il contenuto dell'armadietto farmaci
-        const resArmadietto = await fetch(`/api/armadietto?id_utente=${patientId}`);
-        const armadiettoData = await resArmadietto.json();
-
-        // Aggiorna lo stato con tutti i dati recuperati
-        setData({
-          info: infoPaziente,
-          assunzioniOggi: sortedAssunzioni,
-          armadietto: armadiettoData.data || [],
-          loading: false
-        });
+      if (!authData.isAuthenticated) {
+        setData(prev => ({ ...prev, loading: false }));
+        return;
       }
+
+      // 2. Recupera i dati dell'account del Caregiver
+      const resAccount = await fetch('/api/RUD-account?me');
+      const userData = await resAccount.json();
+
+      // 3. Cerca la relazione specifica con l'assistito richiesto (tramite ID URL)
+      const relazione = userData.caregiver?.find(r => r.id_assistito === patientId);
+      const infoPaziente = relazione?.assistito;
+
+      if (!infoPaziente) {
+        console.error("Assistito non trovato o non collegato");
+        // Interrompe il caricamento se l'assistito non è associato a questo caregiver
+        setData(prev => ({ ...prev, loading: false }));
+        return;
+      }
+
+      fetchTherapies(patientId);
+
+      // 4. Recupera le assunzioni programmate per la data odierna
+      const oggi = getDateStringInTimeZone();
+      const resAssunzioni = await fetch(`/api/assunzione?id_utente=${patientId}&data_programmata=${oggi}`);
+      const assunzioniData = await resAssunzioni.json();
+
+      // Ordina le assunzioni per orario
+      const sortedAssunzioni = (assunzioniData.data || []).sort((a, b) =>
+        new Date(a.data_programmata) - new Date(b.data_programmata)
+      );
+
+      // 5. Recupera il contenuto dell'armadietto farmaci
+      const resArmadietto = await fetch(`/api/armadietto?id_utente=${patientId}`);
+      const armadiettoData = await resArmadietto.json();
+
+      // Aggiorna lo stato con tutti i dati recuperati
+      setData({
+        info: infoPaziente,
+        assunzioniOggi: sortedAssunzioni,
+        armadietto: armadiettoData.data || [],
+        loading: false
+      });
     } catch (err) {
       console.error("Errore fetch dati:", err);
       setData(prev => ({ ...prev, loading: false }));
     } finally {
       setIsAuthChecking(false);
     }
-  };
+  }, [patientId, fetchTherapies]);
 
   // Callback eseguita dopo il successo di un'operazione modale (es. aggiunta farmaco) per ricaricare i dati
   const handleSuccess = () => {
@@ -217,9 +221,11 @@ export default function AssistitoDetail() {
   // Effetto iniziale: avvia initPage quando il componente viene montato o cambia l'ID paziente
   useEffect(() => {
     if (patientId) {
+      // initPage è un loader asincrono: gli aggiornamenti di stato avvengono dopo le richieste HTTP.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       initPage();
     }
-  }, [patientId]);
+  }, [patientId, initPage]);
 
   // Mostra uno spinner di caricamento mentre si verificano i dati
   if (isAuthChecking || data.loading) {
@@ -252,7 +258,7 @@ export default function AssistitoDetail() {
             id: `mancata-${ass.id_evento}`,
             type: 'critical',
             title: 'Assunzione Mancata',
-            message: `L'assunzione di ${ass.terapia?.farmaco?.farmaco?.denominazione} delle ${dataProgrammata.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit'})} è saltata.`,
+            message: `L'assunzione di ${ass.terapia?.farmaco?.farmaco?.denominazione} delle ${getTimeStringInTimeZone(dataProgrammata)} è saltata.`,
             icon: <Icons.AlertTriangle className={styles.textRose} />
           });
         } else if (differenzaMinuti > 15) { // Tra 15 min e 2 ore
@@ -260,7 +266,7 @@ export default function AssistitoDetail() {
             id: `ritardo-${ass.id_evento}`,
             type: 'warning',
             title: 'Ritardo Assunzione',
-            message: `${info.nome} è in ritardo con ${ass.terapia?.farmaco?.farmaco?.denominazione} (prevista per le ${dataProgrammata.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit'})}).`,
+            message: `${info.nome} è in ritardo con ${ass.terapia?.farmaco?.farmaco?.denominazione} (prevista per le ${getTimeStringInTimeZone(dataProgrammata)}).`,
             icon: <Icons.Clock className={styles.textAmber} />
           });
         }
@@ -283,20 +289,21 @@ export default function AssistitoDetail() {
       // Controllo Scadenza
       if (item.data_scadenza) {
         const dataScadenza = new Date(item.data_scadenza);
-        const diffMs = dataScadenza - oraAttuale;
-        // Calcola i giorni rimanenti convertendo la differenza da millisecondi a giorni
-        const diffGiorni = diffMs / (1000 * 60 * 60 * 24);
+        const expiryDate = dateOnlyFromValue(item.data_scadenza);
+        const diffGiorni = expiryDate
+          ? differenceInCalendarDays(getDateStringInTimeZone(oraAttuale), expiryDate)
+          : null;
 
-        if (diffMs < 0) {
+        if (diffGiorni < 0) {
           // Farmaco Scaduto
           alerts.push({
             id: `scadenza-${item.id_farmaco_armadietto}`,
             type: 'critical',
             title: 'Farmaco Scaduto',
-            message: `Il farmaco ${item.farmaco.denominazione} ${item.farmaco.dosaggio} è scaduto il ${dataScadenza.toLocaleDateString()}.`,
+            message: `Il farmaco ${item.farmaco.denominazione} ${item.farmaco.dosaggio} è scaduto il ${new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeZone: 'UTC' }).format(dataScadenza)}.`,
             icon: <Icons.AlertTriangle className={styles.textRose} />
           });
-        } else if (diffGiorni <= 7) {
+        } else if (diffGiorni !== null && diffGiorni <= 7) {
           // In scadenza nei prossimi 7 giorni
           alerts.push({
             id: `scadenza-prossima-${item.id_farmaco_armadietto}`,
@@ -379,7 +386,7 @@ export default function AssistitoDetail() {
                             key={assunzione.id_evento}
                             name={`${assunzione.terapia?.farmaco?.farmaco?.denominazione} ${assunzione.terapia?.farmaco?.farmaco?.dosaggio}` || "Farmaco"}
                             dose={`${assunzione.terapia?.dose_singola} ${assunzione.terapia?.farmaco?.farmaco?.unita_misura}`}
-                            time={new Date(assunzione.data_programmata).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            time={getTimeStringInTimeZone(new Date(assunzione.data_programmata))}
                             status={assunzione.esito ? 'confermata' : 'in_attesa'}
                           />
                         ))
@@ -517,7 +524,7 @@ export default function AssistitoDetail() {
                     <div className={styles.spaceY4}>
                        <div><p className={styles.label}>Nome Completo</p><p className={styles.value}>{info?.nome} {info?.cognome}</p></div>
                        <div><p className={styles.label}>Email</p><p className={styles.value}>{info?.email}</p></div>
-                       <div><p className={styles.label}>Data di Nascita</p><p className={styles.value}>{info?.data_nascita ? new Date(info.data_nascita).toLocaleDateString() : 'N/D'}</p></div>
+                       <div><p className={styles.label}>Data di Nascita</p><p className={styles.value}>{info?.data_nascita ? new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeZone: 'UTC' }).format(new Date(info.data_nascita)) : 'N/D'}</p></div>
                     </div>
                  </Card>
 
@@ -613,7 +620,7 @@ function StatCard({ icon, bg, value, label }) {
   return (
     <Card className={styles.statCard}>
       <div className={`${styles.statIconBox} ${bg}`}>
-        {require('react').cloneElement(icon, { className: styles.iconMedium })}
+        {cloneElement(icon, { className: styles.iconMedium })}
       </div>
       <div>
         <p className={styles.statValue}>{value}</p>

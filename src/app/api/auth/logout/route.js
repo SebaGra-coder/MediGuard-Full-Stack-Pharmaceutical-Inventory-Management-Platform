@@ -7,7 +7,7 @@ export async function POST() {
     cookieStore.delete('session_token');
 
     return NextResponse.json({ message: 'Logout effettuato' }, { status: 200 });
-  } catch (error) {
+  } catch {
     return NextResponse.json({ message: 'Errore durante il logout' }, { status: 500 });
   }
 }

@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useToast } from "@/hooks/useToast";
 import styles from "./ModalStyles.module.css";
+import { getDateStringInTimeZone, getTimeStringInTimeZone, zonedDateTimeToUtc } from '@/lib/date-time.mjs';
 
 const Button = ({ children, onClick, variant = "primary", className = "", disabled }) => {
     const variantClass = variant === "primary" ? styles.btnPrimary : styles.btnSecondary;
@@ -45,8 +46,8 @@ export default function QuickAssumptionModal({ isOpen, onClose, userId, cabinetM
 
     useEffect(() => {
         if (isOpen) {
-             const now = new Date();
-             const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+             const timeStr = getTimeStringInTimeZone(new Date());
+             // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset the quick-entry draft and timestamp on each modal opening.
              setQuickAddData({ medicine: "", id_farmaco_armadietto: "", time: timeStr, note: "" });
         }
     }, [isOpen]);
@@ -67,7 +68,7 @@ export default function QuickAssumptionModal({ isOpen, onClose, userId, cabinetM
                 therapyId = existingTherapy.id;
             } else {
                 // 2. Se non esiste, creane una nuova implicita
-                const today = new Date().toISOString().split('T')[0];
+                const today = getDateStringInTimeZone();
                 const selectedMed = cabinetMedicines.find(m => m.id_farmaco_armadietto === quickAddData.id_farmaco_armadietto);
                 
                 const newTherapyBody = {
@@ -99,9 +100,12 @@ export default function QuickAssumptionModal({ isOpen, onClose, userId, cabinetM
             // 3. Registra l'assunzione
             if (therapyId) {
                 // Costruisci data programmata combinando data odierna e ora selezionata
-                const todayStr = new Date().toISOString().split('T')[0];
-                const dateTimeStr = `${todayStr}T${quickAddData.time}:00`; 
-                const intakeDate = new Date(dateTimeStr);
+                const todayStr = getDateStringInTimeZone();
+                const intakeDate = zonedDateTimeToUtc(todayStr, quickAddData.time);
+                if (!intakeDate) {
+                    showToast('Orario non valido per la data selezionata.', 'error');
+                    return;
+                }
 
                 const intakeBody = {
                     id_terapia: therapyId,

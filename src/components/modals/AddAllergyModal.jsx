@@ -58,6 +58,8 @@ export default function AddAllergyModal({ isOpen, onClose, onSuccess, userId, av
 
     useEffect(() => {
         if (isOpen) {
+            // Reset intenzionale dei campi quando il dialog viene aperto.
+            // eslint-disable-next-line react-hooks/set-state-in-effect
             setSearchTerm("");
             setSelectedAllergen(null);
             setSeverity(1);
@@ -88,7 +90,6 @@ export default function AddAllergyModal({ isOpen, onClose, onSuccess, userId, av
                 if (onSuccess) onSuccess("Allergia aggiunta con successo");
                 onClose();
             } else {
-                const errorData = await res.json();
                 showToast("Errore durante il salvataggio", "error");
             }
         } catch (err) {

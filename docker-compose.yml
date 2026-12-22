@@ -1,19 +1,17 @@
-
 services:
   postgres:
     image: postgres:15-alpine
-    container_name: mediguard_db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-myuser}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_USER: ${POSTGRES_USER:-mediguard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
       POSTGRES_DB: ${POSTGRES_DB:-mediguard_db}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-myuser} -d ${POSTGRES_DB:-mediguard_db}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mediguard} -d ${POSTGRES_DB:-mediguard_db}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -22,14 +20,44 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: mediguard_app
     restart: unless-stopped
     env_file:
-      - .env.docker
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL_DOCKER:?DATABASE_URL_DOCKER must be set in .env}
+      NEXT_TELEMETRY_DISABLED: "1"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
     depends_on:
       postgres:
+        condition: service_healthy
+
+  scheduler:
+    image: curlimages/curl:8.12.1
+    restart: unless-stopped
+    environment:
+      CRON_SECRET: ${CRON_SECRET:?CRON_SECRET must be set in .env}
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      while true; do
+        now=$$(date +%s);
+        delay=$$((60 - now % 60));
+        sleep $$delay;
+        curl --fail --silent --show-error --max-time 50
+          -H "Authorization: Bearer $${CRON_SECRET}"
+          http://app:3000/api/notifications/process || true;
+      done
+    depends_on:
+      app:
         condition: service_healthy
 
 volumes:

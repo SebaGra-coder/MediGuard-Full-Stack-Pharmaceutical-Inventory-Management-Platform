@@ -1,5 +1,7 @@
 'use client';
 
+import { getDateStringInTimeZone } from '@/lib/date-time.mjs';
+
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useToast } from "@/hooks/useToast";
@@ -66,6 +68,7 @@ export default function AddTherapyModal({ isOpen, onClose, onSuccess, userId, ca
         if (isOpen) {
             if (initialData) {
                 // Edit Mode
+                // eslint-disable-next-line react-hooks/set-state-in-effect -- Initialize the editable draft when the modal opens or its source record changes.
                 setFormData({
                     medicine: initialData.medicine || "",
                     id_farmaco_armadietto: initialData.originalData?.id_farmaco_armadietto || "",
@@ -85,7 +88,7 @@ export default function AddTherapyModal({ isOpen, onClose, onSuccess, userId, ca
                     dosaggio: "",
                     alBisogno: false,
                     orari: ["08:00"],
-                    startDate: new Date().toISOString().split('T')[0],
+                    startDate: getDateStringInTimeZone(),
                     endDate: "",
                     note: "",
                     stato: "attiva"

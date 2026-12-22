@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import jwt from 'jsonwebtoken';
 import { prisma } from '@/lib/prisma';
+import { getDateStringInTimeZone, getStartOfDayUtc } from '@/lib/date-time.mjs';
 async function getAuthenticatedUser() {
   const cookieStore = await cookies();
   const token = cookieStore.get('session_token');
@@ -45,7 +46,7 @@ async function getAuthenticatedUser() {
 
     return { userId: user.id_utente };
 
-  } catch (error) {
+  } catch {
     return {
       error: NextResponse.json(
         { success: false, error: 'Sessione non valida.' },
@@ -146,15 +147,30 @@ export async function POST(request) {
       );
     }
 
-    // VALIDAZIONE: Verifica che i campi fondamentali siano presenti 
-    if (!quantita_rimanente) {
+    if (quantita_rimanente === undefined || quantita_rimanente === null || quantita_rimanente === '') {
       return NextResponse.json(
-        { success: false, error: "Mancanza della quantità rimanente del farmaco." },
+        { success: false, error: "Quantità rimanente obbligatoria." },
         { status: 400 }
       );
     }
 
-    // OPERAZIONE SUL DATABASE: Utilizza Prisma per creare il record 
+    const quantity = Number(quantita_rimanente);
+    if (!Number.isFinite(quantity) || quantity < 0) {
+      return NextResponse.json(
+        { success: false, error: "La quantità deve essere un numero maggiore o uguale a zero." },
+        { status: 400 }
+      );
+    }
+
+    const expirationDate = new Date(data_scadenza);
+    if (Number.isNaN(expirationDate.getTime())) {
+      return NextResponse.json(
+        { success: false, error: "Data di scadenza non valida." },
+        { status: 400 }
+      );
+    }
+
+    // OPERAZIONE SUL DATABASE: Utilizza Prisma per creare il record
     const nuovoFarmaco = await prisma.farmaco_armadietto.create({
       data: {
         // L'ID primario (UUID) viene generato automaticamente dal database 
@@ -166,13 +182,13 @@ export async function POST(request) {
         codice_aic: codice_aic,
 
         // Converte la stringa ISO ricevuta in un oggetto Date per il database 
-        data_scadenza: new Date(data_scadenza),
+        data_scadenza: expirationDate,
 
         // Inserisce la stringa del lotto di produzione 
         lotto_produzione: lotto_produzione,
 
         // Assicura che la quantità sia trattata come numero decimale (Float) 
-        quantita_rimanente: parseFloat(quantita_rimanente),
+        quantita_rimanente: quantity,
       },
     });
 
@@ -214,28 +230,23 @@ export async function POST(request) {
 export async function GET(request) {
   // Crea un oggetto URL dalla richiesta per estrarre i parametri
   try {
+    const auth = await getAuthenticatedUser();
+    if (auth.error) return auth.error;
+
     const { searchParams } = new URL(request.url);
-    // Recupera il valore del parametro 'id_utente' dalla query string
     const idUtente = searchParams.get('id_utente');
 
-    // Controllo di sicurezza: se l'ID non è fornito, restituisce errore 400
     if (!idUtente) {
       return NextResponse.json({ error: 'ID utente mancante' }, { status: 400 });
     }
-    const permission = await checkCabinetPermission(
-      auth.userId,
-      idUtente
-    );
 
+    const permission = await checkCabinetPermission(auth.userId, idUtente);
     if (!permission.authorized) {
       return NextResponse.json(
         { success: false, error: 'Non autorizzato a visualizzare questo armadietto.' },
         { status: 403 }
       );
     }
-
-    const auth = await getAuthenticatedUser();
-    if (auth.error) return auth.error;
     // Utilizza il modello 'farmaco_armadietto' definito nello schema
     const armadietto = await prisma.farmaco_armadietto.findMany({
       where: {
@@ -334,7 +345,9 @@ export async function DELETE(request) {
         where: {
           id_utente_proprietario: farmacoDaSpostare.id_utente_proprietario,
           codice_aic: farmacoDaSpostare.codice_aic,
-          id_farmaco_armadietto: { not: idFarmacoArmadietto }
+          id_farmaco_armadietto: { not: idFarmacoArmadietto },
+          quantita_rimanente: { gt: 0 },
+          data_scadenza: { gte: getStartOfDayUtc(getDateStringInTimeZone()) }
         },
         orderBy: {
           data_scadenza: 'asc'

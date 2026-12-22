@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useEffect } from "react";
-import Link from "next/link";
+import { dateOnlyFromValue, differenceInCalendarDays, getDateStringInTimeZone, getEndOfDayUtc, getStartOfDayUtc, getTimeStringInTimeZone } from '@/lib/date-time.mjs';
+
+import { useState, useEffect, useCallback } from "react";
 import { GuestOverlay } from "@/components/GuestOverlay";
 import AddTherapyModal from "@/components/modals/AddTherapyModal";
 import TherapyDetailsModal from "@/components/modals/TherapyDetailsModal";
@@ -61,7 +62,7 @@ export default function Terapie({ isAuthenticated: initialAuth = false }) {
 
     const { showToast, ToastComponent } = useToast();
 
-    const { therapyPlans, fetchTherapies, isLoading: isTherapyLoading } = useTherapies();
+    const { therapyPlans, fetchTherapies } = useTherapies();
 
     // Modals state
     const [modalState, setModalState] = useState({ type: null, data: null }); // type: 'view' | 'edit' | 'add' | 'delete' | 'quick-add'
@@ -78,50 +79,7 @@ export default function Terapie({ isAuthenticated: initialAuth = false }) {
         setSelectedDate(newDate);
     };
 
-    useEffect(() => {
-        const checkAuth = async () => {
-            try {
-                const res = await fetch('/api/auth/me');
-                const data = await res.json();
-                setIsUserAuthenticated(data.isAuthenticated);
-                if (data.isAuthenticated) {
-                    setUserData(data.user);
-                    fetchCabinet(data.user.id_utente);
-                    fetchTherapies(data.user.id_utente);
-                    fetchDailySchedule(data.user.id_utente, selectedDate);
-                }
-            } catch (err) {
-                console.error("Errore verifica auth", err);
-            } finally {
-                setIsAuthChecking(false);
-            }
-        };
-        checkAuth();
-    }, [selectedDate, fetchTherapies]);
-
-    // Registrazione Service Worker e Listener per aggiornamenti da notifica
-    useEffect(() => {
-        if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-            navigator.serviceWorker.register('/sw.js')
-                .then(reg => console.log('Service Worker registrato'))
-                .catch(err => console.error('Errore registrazione SW:', err));
-
-            const handleMessage = (event) => {
-                if (event.data && event.data.type === 'REFRESH_DATA') {
-                    if (userData?.id_utente) {
-                        fetchTherapies(userData.id_utente);
-                        fetchDailySchedule(userData.id_utente, selectedDate);
-                        showToast("Assunzione confermata da notifica!", "success");
-                    }
-                }
-            };
-
-            navigator.serviceWorker.addEventListener('message', handleMessage);
-            return () => navigator.serviceWorker.removeEventListener('message', handleMessage);
-        }
-    }, [userData, selectedDate, fetchTherapies, showToast]);
-
-    const fetchCabinet = async (userId) => {
+    const fetchCabinet = useCallback(async (userId) => {
         try {
             const res = await fetch(`/api/armadietto?id_utente=${userId}`);
             const data = await res.json();
@@ -131,20 +89,18 @@ export default function Terapie({ isAuthenticated: initialAuth = false }) {
         } catch (err) {
             console.error("Errore caricamento armadietto", err);
         }
-    };
+    }, []);
 
-    const fetchDailySchedule = async (userId, date) => {
+    const fetchDailySchedule = useCallback(async (userId, date) => {
         try {
             const res = await fetch(`/api/terapia?id_paziente=${userId}`);
             const json = await res.json();
             
             if (json.success && Array.isArray(json.data)) {
                 setRawTherapies(json.data);
-                const startOfDay = new Date(date);
-                startOfDay.setHours(0, 0, 0, 0);
-                
-                const endOfDay = new Date(date);
-                endOfDay.setHours(23, 59, 59, 999);
+                const selectedDateString = getDateStringInTimeZone(date);
+                const startOfDay = getStartOfDayUtc(selectedDateString);
+                const endOfDay = getEndOfDayUtc(selectedDateString);
     
                 const dailyIntakes = [];
                 
@@ -186,13 +142,13 @@ export default function Terapie({ isAuthenticated: initialAuth = false }) {
     
                                 dailyIntakes.push({
                                     id: assunzione.id_evento || assunzione.id,
-                                    // Uso toLocaleTimeString senza UTC per riflettere l'ora locale dell'utente
-                                    time: assunzioneDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit'}),
+                                    // Mostra sempre l'orario civile Europe/Rome, indipendentemente dal fuso del browser
+                                    time: getTimeStringInTimeZone(assunzioneDate),
                                     medicine: terapia.farmaco?.farmaco?.denominazione || "Farmaco",
                                     dosage: terapia.dose_singola + " " + (terapia.farmaco?.farmaco?.unita_misura || ""),
                                     status: currentStatus,
                                     isTakenLate: isTakenLate,
-                                    takenAt: assunzione.orario_effettivo ? new Date(assunzione.orario_effettivo).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit'}) : null
+                                    takenAt: assunzione.orario_effettivo ? getTimeStringInTimeZone(new Date(assunzione.orario_effettivo)) : null
                                 });
                             }
                         });
@@ -205,17 +161,52 @@ export default function Terapie({ isAuthenticated: initialAuth = false }) {
         } catch (err) {
             console.error("Errore caricamento programma giornaliero", err);
         }
-    };
+    }, []);
 
-    const handleLogout = async () => {
-        try {
-            await fetch('/api/auth/logout', { method: 'POST' });
-            setIsUserAuthenticated(false);
-            window.location.href = '/Pages/Autenticazione';
-        } catch (err) {
-            console.error("Errore logout", err);
+    useEffect(() => {
+        const checkAuth = async () => {
+            try {
+                const res = await fetch('/api/auth/me');
+                const data = await res.json();
+                setIsUserAuthenticated(data.isAuthenticated);
+                if (data.isAuthenticated) {
+                    setUserData(data.user);
+                    fetchCabinet(data.user.id_utente);
+                    fetchTherapies(data.user.id_utente);
+                    fetchDailySchedule(data.user.id_utente, selectedDate);
+                }
+            } catch (err) {
+                console.error("Errore verifica auth", err);
+            } finally {
+                setIsAuthChecking(false);
+            }
+        };
+        checkAuth();
+    }, [selectedDate, fetchTherapies, fetchCabinet, fetchDailySchedule]);
+
+    // Registrazione Service Worker e Listener per aggiornamenti da notifica
+    useEffect(() => {
+        if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js')
+                .then(() => console.log('Service Worker registrato'))
+                .catch(err => console.error('Errore registrazione SW:', err));
+
+            const handleMessage = (event) => {
+                if (event.data && event.data.type === 'REFRESH_DATA') {
+                    if (userData?.id_utente) {
+                        fetchTherapies(userData.id_utente);
+                        fetchDailySchedule(userData.id_utente, selectedDate);
+                        showToast("Assunzione confermata da notifica!", "success");
+                    }
+                }
+            };
+
+            navigator.serviceWorker.addEventListener('message', handleMessage);
+            return () => navigator.serviceWorker.removeEventListener('message', handleMessage);
         }
-    };
+    }, [userData, selectedDate, fetchTherapies, fetchDailySchedule, showToast]);
+
+
 
     const takenCount = todaySchedule.filter(s => s.status === "taken").length;
     const adherencePercentage = todaySchedule.length > 0 ? Math.round((takenCount / todaySchedule.length) * 100) : 100;
@@ -277,7 +268,7 @@ export default function Terapie({ isAuthenticated: initialAuth = false }) {
             });
             
             if (res.ok) {
-                const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit'});
+                const timeStr = getTimeStringInTimeZone(now);
                 setTodaySchedule(sched => sched.map(s => s.id === id ? { ...s, status: "taken", takenAt: timeStr } : s));
                 if (userData?.id_utente) {
                     fetchTherapies(userData.id_utente);
@@ -301,15 +292,16 @@ export default function Terapie({ isAuthenticated: initialAuth = false }) {
         const warnings = [];
         const farmaco = therapy.farmaco;
         const now = new Date();
-
-        // 1. Scadenza (Controlla la scadenza della scatola attualmente in uso)
+        // 1. Scadenza (date di calendario italiane, non differenze tra timestamp)
         if (farmaco.data_scadenza) {
-            const expiry = new Date(farmaco.data_scadenza);
-            const daysToExpiry = Math.ceil((expiry - now) / (1000 * 60 * 60 * 24));
+            const expiryDate = dateOnlyFromValue(farmaco.data_scadenza);
+            const daysToExpiry = expiryDate
+                ? differenceInCalendarDays(getDateStringInTimeZone(), expiryDate)
+                : null;
             
-            if (daysToExpiry < 0) {
+            if (daysToExpiry !== null && daysToExpiry < 0) {
                 warnings.push({ type: 'destructive', icon: Icons.AlertTriangle, text: "Farmaco in uso scaduto!" });
-            } else if (daysToExpiry <= 30) {
+            } else if (daysToExpiry !== null && daysToExpiry <= 30) {
                 warnings.push({ type: 'warning', icon: Icons.Clock, text: `Scatola in uso scade tra ${daysToExpiry} giorni` });
             }
         }
@@ -330,10 +322,10 @@ export default function Terapie({ isAuthenticated: initialAuth = false }) {
             let isEnded = false;
 
             if (therapy.data_fine) {
-                const end = new Date(therapy.data_fine);
-                end.setHours(23, 59, 59, 999);
+                const endDateString = therapy.data_fine.slice(0, 10);
+                const end = getEndOfDayUtc(endDateString);
                 
-                if (end >= now) {
+                if (end && end >= now) {
                     const diffMs = end.getTime() - now.getTime();
                     const daysNeeded = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
                     totalNeeded = dailyDose * daysNeeded;
@@ -427,8 +419,8 @@ export default function Terapie({ isAuthenticated: initialAuth = false }) {
                             <Card className={styles.dateNavCard}>
                                 <Button variant="ghost" size="icon" onClick={handlePrevDay}><Icons.ChevronLeft className={styles.iconMedium} /></Button>
                                 <div className={styles.dateDisplay}>
-                                    <p className={styles.dateWeekday}>{selectedDate.toLocaleDateString("it-IT", { weekday: "long" })}</p>
-                                    <p className={styles.dateFull}>{selectedDate.toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" })}</p>
+                                    <p className={styles.dateWeekday}>{new Intl.DateTimeFormat('it-IT', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${getDateStringInTimeZone(selectedDate)}T12:00:00Z`))}</p>
+                                    <p className={styles.dateFull}>{new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${getDateStringInTimeZone(selectedDate)}T12:00:00Z`))}</p>
                                 </div>
                                 <Button variant="ghost" size="icon" onClick={handleNextDay}><Icons.ChevronRight className={styles.iconMedium} /></Button>
                             </Card>

@@ -3,6 +3,15 @@ import { cookies } from 'next/headers';
 import jwt from 'jsonwebtoken';
 import { prisma } from '@/lib/prisma';
 
+function parseSeverity(value) {
+  const severity = typeof value === 'number'
+    ? value
+    : (typeof value === 'string' && value.trim() ? Number(value.trim()) : Number.NaN);
+  return Number.isInteger(severity) && severity >= 1 && severity <= 5
+    ? severity
+    : null;
+}
+
 async function getAuthenticatedUser() {
   const cookieStore = await cookies();
   const token = cookieStore.get('session_token');
@@ -45,7 +54,7 @@ async function getAuthenticatedUser() {
 
     return { userId: user.id_utente };
 
-  } catch (error) {
+  } catch {
     return {
       error: NextResponse.json(
         { success: false, error: 'Sessione non valida.' },
@@ -115,13 +124,14 @@ export async function POST(request) {
       );
     }
 
+    const severity = parseSeverity(gravita_reazione);
+    if (severity === null) {
+      return NextResponse.json({ success: false, error: 'La gravità deve essere un valore intero da 1 a 5.' }, { status: 400 });
+    }
+
     // Crea il record nel database
     const nuovaAllergia = await prisma.allergia_utente.create({
-      data: {
-        id_utente,
-        id_allergene,
-        gravita_reazione: parseInt(gravita_reazione) // Assicura che sia un intero
-      }
+      data: { id_utente, id_allergene, gravita_reazione: severity }
     });
 
     // Ritorna il record creato con successo
@@ -222,10 +232,15 @@ export async function PATCH(request) {
       );
     }
 
+    const severity = parseSeverity(gravita_reazione);
+    if (severity === null) {
+      return NextResponse.json({ success: false, error: 'La gravità deve essere un valore intero da 1 a 5.' }, { status: 400 });
+    }
+
     // Aggiorna il record specifico tramite il suo ID (UUID)
     const aggiornata = await prisma.allergia_utente.update({
       where: { id_allergia: id_allergia },
-      data: { gravita_reazione: parseInt(gravita_reazione) }
+      data: { gravita_reazione: severity }
     });
 
     // Ritorna il record aggiornato

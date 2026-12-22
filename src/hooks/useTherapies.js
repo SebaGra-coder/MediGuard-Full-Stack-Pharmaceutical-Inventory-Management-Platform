@@ -1,3 +1,4 @@
+import { getDateStringInTimeZone, getEndOfDayUtc, getTimeStringInTimeZone } from '@/lib/date-time.mjs';
 import { useState, useCallback } from 'react';
 
 export function useTherapies() {
@@ -27,11 +28,11 @@ export function useTherapies() {
                                 .sort((a, b) => a - b);
 
                             if (dateValide.length === 0) return "N/D";
-                            const primoGiornoIso = dateValide[0].toISOString().split('T')[0];
+                            const primoGiornoIso = getDateStringInTimeZone(dateValide[0]);
                             const assunzioniGiornaliere = new Set(
                                 dateValide
-                                    .filter(d => d.toISOString().startsWith(primoGiornoIso))
-                                    .map(d => d.toISOString().split('T')[1].slice(0, 5))
+                                    .filter(d => getDateStringInTimeZone(d) === primoGiornoIso)
+                                    .map(d => getTimeStringInTimeZone(d))
                             );
 
                             return assunzioniGiornaliere.size > 0 ? `${assunzioniGiornaliere.size} volte al giorno`: "N/D";
@@ -40,9 +41,7 @@ export function useTherapies() {
                     startDate: t.data_inizio ? t.data_inizio.split('T')[0] : "",
                     endDate: t.data_fine ? t.data_fine.split('T')[0] : "",
                     adherence: (() => {
-                        const now = new Date();
-                        const endOfToday = new Date(now);
-                        endOfToday.setHours(23, 59, 59, 999);
+                        const endOfToday = getEndOfDayUtc(getDateStringInTimeZone());
                         
                         const relevantIntakes = (t.assunzioni || []).filter(a => new Date(a.data_programmata) <= endOfToday);
                         if (relevantIntakes.length === 0) return 0;
@@ -52,7 +51,7 @@ export function useTherapies() {
                     orari: (Array.isArray(t.orari) && t.orari.length > 0) 
                         ? t.orari 
                         : Array.from(new Set((t.assunzioni || []).map(a => {
-                            return a.data_programmata.split('T')[1].slice(0, 5);
+                            return getTimeStringInTimeZone(new Date(a.data_programmata));
                         }))).sort(),
                     stato: t.terapia_attiva ? "attiva" : "sospesa",
                     note: t.note || "",

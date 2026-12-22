@@ -1,8 +1,16 @@
 # MediGuard – Full-Stack Pharmaceutical Inventory Management Platform
 
-MediGuard is a full-stack web application designed to help users manage their medication inventory, organize therapies, monitor medication availability and expiration dates, and coordinate care activities with caregivers.
+MediGuard is an academic full-stack web application prototype designed to demonstrate medication inventory management, therapy scheduling, caregiver coordination, Web Push notifications, and an ESP32 integration. It is intended for evaluation and portfolio demonstrations, not for clinical use or real patient data.
 
 The platform combines a web application, a PostgreSQL database, and IoT integration to provide a centralized environment for medication management.
+
+## Orari delle terapie e fuso orario
+
+Gli orari inseriti dall'utente (date di calendario e valori `HH:mm`) sono interpretati nel fuso `Europe/Rome`, indipendentemente dal fuso configurato sul server. Gli istanti vengono salvati nel database come timestamp assoluti UTC e riconvertiti in `Europe/Rome` per schermate, promemoria e sincronizzazione IoT.
+
+Durante il passaggio all'ora legale, un orario locale inesistente viene spostato al primo minuto valido successivo. Durante il ritorno all'ora solare, quando un orario locale si ripete, viene scelta la prima occorrenza. I record già presenti non vengono convertiti o riscritti automaticamente: la correzione riguarda le nuove pianificazioni e la riconciliazione esplicita delle assunzioni ancora pendenti quando una terapia viene aggiornata.
+
+Per verificare le conversioni temporali: `npm run test:date-time`.
 
 ## Features
 
@@ -16,6 +24,7 @@ The platform combines a web application, a PostgreSQL database, and IoT integrat
 - Create and manage medication therapies.
 - Organize medication schedules and dosage information.
 - Track medication intake.
+- Preserve completed and missed intake records in a separate historical table when a therapy is removed; archived records are excluded from normal therapy responses.
 - Receive notifications related to scheduled medication activities.
 
 ### User and Caregiver Management
@@ -111,75 +120,86 @@ mediguard/
 └── README.md
 ```
 
+## Installazione e demo
+
+La guida completa in italiano è disponibile in [docs/INSTALLAZIONE.md](docs/INSTALLAZIONE.md). Include configurazione Docker, inizializzazione del catalogo, installazione PWA su smartphone, notifiche push, backup e limiti di sicurezza.
+
+> **Nota importante:** MediGuard è un prototipo accademico/portfolio, non un dispositivo medico o un prodotto sanitario certificato. Per le dimostrazioni usare esclusivamente dati fittizi.
+
 ## Getting Started
 
 ### Prerequisites
 
-Make sure the following tools are available:
-
 - Git
-- Node.js and npm
-- Docker
-- Docker Compose
+- Node.js 20+ and npm
+- Docker Engine/Desktop with Docker Compose (for the containerized setup)
 
-### 1. Clone the repository
+### 1. Clone and configure
 
-```bash
-git clone https://github.com/SebaGra-coder/MediGuard-Full-Stack-Pharmaceutical-Inventory-Management-Platform.git
-cd MediGuard-Full-Stack-Pharmaceutical-Inventory-Management-Platform
-```
+Download and extract the current release archive `MediGuard-release-prep-v11.zip` before following these instructions. The public repository's default branch must be synchronized with this release before it is used as the installation source.
 
-### 2. Configure environment variables
-
-Create your local environment file using the example:
-
-```bash
-cp .env.example .env
-```
-
-On Windows PowerShell:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-Update the environment variables with your local configuration.
-
-In particular, configure:
-
-- PostgreSQL connection settings.
-- A secure JWT secret.
-- Web Push VAPID keys and subject.
-
-Never commit your actual `.env` file or private keys.
-
-### 3. Start the Docker environment
-
-```bash
-docker compose up -d --build
-```
-
-### 4. Install dependencies
+From the extracted project directory:
 
 ```bash
 npm ci
+npm run setup
 ```
 
-### 5. Generate the Prisma Client
+The setup command creates a local `.env` with strong random secrets and a matching VAPID key pair. Set `VAPID_SUBJECT` to a real contact email before enabling Web Push. Never commit or share `.env`.
+
+### 2. Run with Docker Compose
+
+The Compose configuration reads `.env`, starts PostgreSQL, waits for its health check, then starts the application. The app container overrides `DATABASE_URL` with `DATABASE_URL_DOCKER`, which uses the Compose service hostname `postgres`. Both application and database ports are bound to loopback by default; use a reverse proxy with trusted HTTPS for access from other devices.
 
 ```bash
+docker compose up -d --build
+docker compose logs -f app
+```
+
+The container runs `prisma migrate deploy` before starting Next.js. Open `http://localhost:3000`. To import the medication catalogue once, run `docker compose exec app npx prisma db seed`.
+
+To stop the application without deleting database data:
+
+```bash
+docker compose down
+```
+
+Do not use `docker compose down -v` unless you intentionally want to delete the PostgreSQL volume and all stored data.
+
+### 3. Run locally without Docker
+
+Start PostgreSQL separately, then set `DATABASE_URL` in `.env` to the host-accessible database URL (normally `localhost`). Install dependencies and apply migrations:
+
+```bash
+npm ci
 npx prisma generate
-```
-
-Apply the database migrations using the migration workflow included in the repository.
-
-### 6. Start the application
-
-```bash
+npx prisma migrate deploy
 npm run dev
 ```
 
-Open the local address displayed by Next.js in your terminal.
+Do not run the local development server and the Compose app on the same host port at the same time unless you change one of their port mappings.
+
+### 4. IoT device authentication
+
+The IoT endpoints reject requests without a device token. Configure `IOT_DEVICE_TOKENS_JSON` in the server `.env` as a JSON object mapping the patient's user UUID to one or more long, unique device tokens:
+
+```dotenv
+IOT_DEVICE_TOKENS_JSON='{"USER_UUID":["STATION_TOKEN","PENDANT_TOKEN"]}'
+```
+
+Generate a token (for example with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`), then set the server mapping and the corresponding token in each device. You can share one token or use a separate token for each device. Copy each `secrets.example.h` to `secrets.h` in its device folder and configure Wi-Fi, `MEDIGUARD_SERVER_BASE_URL`, and `MEDIGUARD_IOT_DEVICE_TOKEN`. The user UUID is no longer sent as a query parameter; the server derives the authorized user from the token mapping. Add the actual user UUID (available from `/api/auth/me` while signed in) as the JSON key in `IOT_DEVICE_TOKENS_JSON`.
+
+**Important:** do not use device tokens or real health data over an untrusted network or plain HTTP. Configure HTTPS and validate the server certificate in the ESP32 firmware before real-world use. Keep `secrets.h` out of Git and rotate device tokens if firmware is shared publicly.
+
+### 5. Global notification processing
+
+The user-facing `/api/terapia/check-now` endpoint only returns due intakes for the authenticated user. Global push processing is separated into `/api/notifications/process` and requires:
+
+```http
+Authorization: Bearer <CRON_SECRET>
+```
+
+Do not expose `CRON_SECRET` in frontend code. The processor must be called by a trusted scheduler every minute because scheduled reminders are evaluated against the current local minute. See [docs/INSTALLAZIONE.md](docs/INSTALLAZIONE.md) for the authenticated request and push test procedure. The VAPID public key is loaded at runtime from `/api/notifications/config`, so changing it does not require rebuilding the client bundle.
 
 ## Available Scripts
 
@@ -189,6 +209,9 @@ Open the local address displayed by Next.js in your terminal.
 | `npm run build` | Creates a production build |
 | `npm run start` | Starts the production server |
 | `npm run lint` | Runs ESLint |
+| `npm run setup` | Generates a local `.env` with unique secrets and VAPID keys |
+| `npm run db:seed` | Imports the medication catalogue into the configured database |
+| `npm test` | Runs the automated test suite |
 
 ## My Contribution
 
@@ -217,3 +240,16 @@ The application is currently maintained as a portfolio project.
 ## Repository
 
 [GitHub – MediGuard](https://github.com/SebaGra-coder/MediGuard-Full-Stack-Pharmaceutical-Inventory-Management-Platform)
+
+### Web Push delivery deduplication
+
+The protected notification processor stores delivery claims in `notifica_web_push_delivery`
+to suppress duplicate sends caused by repeated or concurrent cron requests. Failed
+deliveries are retryable. As with any external push provider, a crash between provider
+acceptance and local acknowledgement can still result in a retry; delivery is not an
+exactly-once guarantee. Apply the migration only after a database backup and a test
+run against a disposable database.
+
+## Privacy and demonstration safety
+
+MediGuard is an academic/portfolio prototype, not a certified medical device or healthcare service. Use synthetic data only. Before allowing external users to submit personal data, complete and review the privacy notice in `docs/PRIVACY_TEMPLATE.md`, define retention/deletion procedures, and review hosting, access control, backups, and security operations. The template is not a substitute for legal review.

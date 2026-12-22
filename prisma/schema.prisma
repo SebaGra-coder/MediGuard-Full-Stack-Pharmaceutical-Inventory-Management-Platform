@@ -61,7 +61,7 @@ model Farmaci {
 model Sottoscrizione_web_push {
   id_sottoscrizione         String @id @default(uuid()) @db.Uuid
   id_utente                 String @db.Uuid
-  endpoint_browser          String
+  endpoint_browser          String @unique
   chiavi_cifratura_json     Json
   user_agent                String
   data_creazione            DateTime
@@ -69,6 +69,21 @@ model Sottoscrizione_web_push {
   utente Utente @relation(fields: [id_utente], references: [id_utente])
 
   @@map("sottoscrizione_web_push")
+}
+
+
+model Notifica_web_push_delivery {
+  id_delivery          String   @id @default(uuid()) @db.Uuid
+  chiave_idempotenza   String   @unique
+  stato                String   @default("PROCESSING") @db.VarChar(20)
+  tentativi            Int      @default(1)
+  lease_scadenza       DateTime
+  data_creazione       DateTime @default(now())
+  data_invio           DateTime?
+  ultimo_errore        String?  @db.Text
+
+  @@index([stato, lease_scadenza])
+  @@map("notifica_web_push_delivery")
 }
 
 model Allergia_utente{
@@ -174,19 +189,29 @@ model Registro_assunzioni{
   orario_effettivo            DateTime?
   esito                       Boolean?
 
-  terapia Piano_terapeutico @relation(fields: [id_terapia], references: [id_terapia], onDelete: SetNull)
+  terapia Piano_terapeutico @relation(fields: [id_terapia], references: [id_terapia], onDelete: Restrict)
 
   @@map("registro_assunzioni")
 }
 
 model Registro_assunzioni_passate{
   id_storico                  String @id @default(uuid()) @db.Uuid
-  id_terapia                  String @db.Uuid
+  id_evento_originale         String? @unique @db.Uuid
+  data_archiviazione          DateTime @default(now())
+  // Nullable because the therapy may be deleted after its history is archived.
+  id_terapia                  String? @db.Uuid
+  // Immutable snapshots preserve useful history after the source therapy is removed.
+  id_paziente                 String @db.Uuid
+  nome_terapia                String
+  dose_singola                Float
+  nome_farmaco                String?
+  codice_aic                  String?
   data_programmata            DateTime
-  orario_effettivo            DateTime
+  orario_effettivo            DateTime?
   esito                       Boolean
 
-  terapia Piano_terapeutico @relation(fields: [id_terapia], references: [id_terapia], onDelete: SetNull)
+  terapia Piano_terapeutico? @relation(fields: [id_terapia], references: [id_terapia], onDelete: SetNull)
 
+  @@index([id_paziente, data_programmata])
   @@map("registro_assunzioni_passate")
 }

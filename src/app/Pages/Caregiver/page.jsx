@@ -2,12 +2,12 @@
 // Necessario per gestire stato, effetti e interazioni utente
 'use client';
 
-import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { GuestOverlay } from "@/components/GuestOverlay";
 import styles from './Caregiver.module.css';
 import { Icons } from "@/components/ui/Icons";
+import { getDateStringInTimeZone, getTimeStringInTimeZone } from '@/lib/date-time.mjs';
 
 // --- COMPONENTI UI RIUTILIZZABILI ---
 // Componenti stilizzati localmente per garantire coerenza visiva nella dashboard
@@ -112,7 +112,7 @@ function AssistedView({ caregivers }) {
                         </div>
                         <div>
                             <p className={`${styles.title} ${styles.textSlate800}`} style={{ fontSize: '1.5rem', marginBottom: '0' }}>
-                                {new Date().toLocaleDateString("it-IT", { day: "numeric", month: "short" })}
+                                {new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${getDateStringInTimeZone()}T00:00:00Z`))}
                             </p>
                             <p className={`${styles.textSm} ${styles.textSlate500}`}>Oggi</p>
                         </div>
@@ -342,7 +342,6 @@ function CaregiverView({ patients, recentAlerts }) {
 // --- LOGICA PRINCIPALE ---
 // Componente Container che gestisce il recupero dati e lo switch tra le viste
 export default function CaregiverDashboard({ isAuthenticated: initialAuth = false }) {
-    const router = useRouter();
     const [isUserAuthenticated, setIsUserAuthenticated] = useState(initialAuth);
     const [isAuthChecking, setIsAuthChecking] = useState(true);
 
@@ -353,7 +352,6 @@ export default function CaregiverDashboard({ isAuthenticated: initialAuth = fals
 
     // Stato UI
     const [viewMode, setViewMode] = useState(null); // 'caregiver' | 'assisted'
-    const [loadingData, setLoadingData] = useState(false);
 
     useEffect(() => {
         const init = async () => {
@@ -365,7 +363,6 @@ export default function CaregiverDashboard({ isAuthenticated: initialAuth = fals
 
                 // 2. Se autenticato, carica i dati via RUD-account
                 if (authData.isAuthenticated) {
-                    setLoadingData(true);
                     const res = await fetch('/api/RUD-account?me');
                     if (res.ok) {
                         const userData = await res.json();
@@ -414,7 +411,7 @@ export default function CaregiverDashboard({ isAuthenticated: initialAuth = fals
                                                         id: `alert_${a.id_evento}`,
                                                         patient: `${p.nome} ${p.cognome}`,
                                                         message: isMissed ? `Mancata assunzione: ${t.nome_utilita}` : `In ritardo: ${t.nome_utilita}`,
-                                                        time: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                                                        time: getTimeStringInTimeZone(d),
                                                         type: isMissed ? 'critical' : 'warning'
                                                     });
                                                 }
@@ -479,7 +476,6 @@ export default function CaregiverDashboard({ isAuthenticated: initialAuth = fals
                 console.error("Errore inizializzazione dashboard", err);
             } finally {
                 setIsAuthChecking(false);
-                setLoadingData(false);
             }
         };
         init();

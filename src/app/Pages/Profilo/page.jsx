@@ -56,7 +56,11 @@ export default function ProfiloPage() {
         }
     }, []);
 
-    useEffect(() => { loadData(); }, [loadData]);
+    useEffect(() => {
+        // Loader asincrono: gli aggiornamenti di stato avvengono dopo le richieste HTTP.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        loadData();
+    }, [loadData]);
 
     const handleUpdateProfile = async () => {
         try {

@@ -67,11 +67,11 @@ export default function TherapyDetailsModal({ isOpen, onClose, therapy }) {
                     </div>
                     <div>
                         <p className={styles.textSlate500}>Inizio</p>
-                        <p className={styles.fontBold}>{new Date(therapy.startDate).toLocaleDateString()}</p>
+                        <p className={styles.fontBold}>{new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeZone: 'UTC' }).format(new Date(therapy.startDate))}</p>
                     </div>
                     <div>
                         <p className={styles.textSlate500}>Fine</p>
-                        <p className={styles.fontBold}>{therapy.endDate ? new Date(therapy.endDate).toLocaleDateString() : "Continuativa"}</p>
+                        <p className={styles.fontBold}>{therapy.endDate ? new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeZone: 'UTC' }).format(new Date(therapy.endDate)) : "Continuativa"}</p>
                     </div>
                 </div>
                 {therapy.note && (

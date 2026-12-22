@@ -27,15 +27,22 @@ export function Navbar({ isAuthenticated: initialAuth = false, onLogout }) {
           console.log(data);
           if (data.user) {
             try {
-              const resSubscription = await fetch('/api/subscribe?userId=' + data.user.id_utente);
-              if (resSubscription.ok) {
-                const dataSubscription = await resSubscription.json();
-                console.log(dataSubscription);
-                if (dataSubscription) {
-                  setSubscribeActivated(dataSubscription.hasSubscription);
+              // Check only this browser's subscription, not subscriptions on
+              // other devices linked to the same account.
+              if ('serviceWorker' in navigator && window.isSecureContext) {
+                const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+                const currentSubscription = await registration.pushManager.getSubscription();
+                const endpoint = currentSubscription?.endpoint;
+                const query = endpoint ? `?endpoint=${encodeURIComponent(endpoint)}` : '';
+                const resSubscription = await fetch(`/api/subscribe${query}`, { cache: 'no-store' });
+                if (resSubscription.ok) {
+                  const dataSubscription = await resSubscription.json();
+                  setSubscribeActivated(Boolean(dataSubscription.hasSubscription));
+                } else {
+                  console.error("Errore verifica subscription", resSubscription.status);
                 }
               } else {
-                console.error("Errore verifica subscription", resSubscription.status);
+                setSubscribeActivated(false);
               }
             } catch (err) {
               console.error("Errore verifica subscription", err);

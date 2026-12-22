@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import jwt from 'jsonwebtoken';
 import { prisma } from '@/lib/prisma';
+import { getDateStringInTimeZone, getStartOfDayUtc } from '@/lib/date-time.mjs';
 
 async function getAuthenticatedUser() {
   const cookieStore = await cookies();
@@ -45,7 +46,7 @@ async function getAuthenticatedUser() {
 
     return { userId: user.id_utente };
 
-  } catch (error) {
+  } catch {
     return {
       error: NextResponse.json(
         { success: false, error: 'Sessione non valida.' },
@@ -162,9 +163,13 @@ export async function PUT(request) {
 
     // 5. Validazione Approfondita Quantità
     if (quantita_rimanente !== undefined) {
-      const qty = parseFloat(quantita_rimanente);
+      const qty = typeof quantita_rimanente === 'number'
+        ? quantita_rimanente
+        : (typeof quantita_rimanente === 'string' && quantita_rimanente.trim()
+          ? Number(quantita_rimanente.trim())
+          : Number.NaN);
 
-      if (isNaN(qty)) {
+      if (!Number.isFinite(qty)) {
         return NextResponse.json(
           { success: false, error: "Il valore di 'quantita_rimanente' non è un numero valido" },
           { status: 400 }
@@ -184,8 +189,7 @@ export async function PUT(request) {
     // 6. Validazione Approfondita Data
     if (data_scadenza) {
       const parsedDate = new Date(data_scadenza);
-      const oggi = new Date();
-      oggi.setHours(0, 0, 0, 0);
+      const startOfTodayRome = getStartOfDayUtc(getDateStringInTimeZone());
 
       // Check validità formato data
       if (isNaN(parsedDate.getTime())) {
@@ -198,12 +202,12 @@ export async function PUT(request) {
       // Check logico: date passate
       const isSameDate = record.data_scadenza && record.data_scadenza.getTime() === parsedDate.getTime();
 
-      if (!isSameDate && parsedDate < oggi) {
+      if (!isSameDate && parsedDate < startOfTodayRome) {
         return NextResponse.json(
           {
             success: false,
             error: "La data di scadenza non può essere precedente a oggi",
-            debug_info: { fornita: parsedDate.toISOString(), oggi: oggi.toISOString() }
+            debug_info: { fornita: parsedDate.toISOString(), oggi: startOfTodayRome.toISOString() }
           },
           { status: 400 }
         );

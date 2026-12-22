@@ -1,74 +1,54 @@
 self.addEventListener('push', function(event) {
   if (!event.data) return;
 
-  const data = event.data.json();
-  
+  let data;
+  try {
+    data = event.data.json();
+  } catch (error) {
+    console.error('Payload push non valido:', error);
+    return;
+  }
+
   const options = {
-    body: data.body,
-    icon: '/icon-192.png', // Assicurati che l'icona esista in public
-    badge: '/badge.png',
-    data: data.data, // Contiene id_evento e url
-    actions: data.actions || [],
+    body: data.body || '',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    data: data.data || { url: data.url || '/' },
+    actions: Array.isArray(data.actions) ? data.actions : [],
     vibrate: [100, 50, 100]
   };
 
-  event.waitUntil(
-    self.registration.showNotification(data.title, options)
-  );
+  event.waitUntil(self.registration.showNotification(data.title || 'MediGuard', options));
 });
 
 self.addEventListener('notificationclick', function(event) {
   event.notification.close();
+  const notificationData = event.notification.data || {};
+  const targetUrl = notificationData.url || '/Pages/Terapie';
 
-  // URL di destinazione corretto (preso dai dati o fallback)
-  // CORREZIONE: Default a /Pages/Terapie invece di /
-  const targetUrl = event.notification.data.url || '/Pages/Terapie';
-
-  // 1. Gestione Click sul Bottone "Conferma"
-  if (event.action === 'confirm') {
-    const idEvento = event.notification.data.id_evento;
-
-    if (idEvento) {
-      event.waitUntil(
-        // Chiama l'API per confermare (PUT)
-        fetch('/api/assunzione', { 
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            id_evento: idEvento,
-            esito: true,
-            orario_effettivo: new Date().toISOString()
-          })
+  if (event.action === 'confirm' && notificationData.id_evento) {
+    event.waitUntil(
+      fetch('/api/assunzione', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id_evento: notificationData.id_evento,
+          esito: true,
+          orario_effettivo: new Date().toISOString()
         })
-        .then(response => {
-          if (!response.ok) {
-            throw new Error('Errore conferma');
-          }
-          // Se va a buon fine, non facciamo nulla (o potresti mostrare un'altra notifica)
-          console.log("Assunzione confermata!");
-          
-          // Notifica tutte le finestre aperte per aggiornare la UI
-          return self.clients.matchAll({ type: 'window' }).then(clients => {
-              clients.forEach(client => client.postMessage({ type: 'REFRESH_DATA' }));
-          });
-        })
-        .catch(err => {
-          console.error("Errore fetch:", err);
-          // Se c'è un errore, apri la pagina per permettere la conferma manuale
-          clients.openWindow(targetUrl);
-        })
-      );
-    } else {
-        // Se manca l'ID evento, apri la pagina
-        clients.openWindow(targetUrl);
-    }
+      }).then(async (response) => {
+        if (!response.ok) throw new Error('Conferma assunzione non riuscita.');
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        clients.forEach((client) => client.postMessage({ type: 'REFRESH_DATA' }));
+        if (clients.length === 0) await self.clients.openWindow(targetUrl);
+      }).catch(async (error) => {
+        console.error('Errore conferma da notifica:', error);
+        await self.clients.openWindow(targetUrl);
+      })
+    );
     return;
   }
 
-  // 2. Gestione Click normale sul corpo della notifica
-  event.waitUntil(
-    clients.openWindow(targetUrl)
-  );
+  event.waitUntil(self.clients.openWindow(targetUrl));
 });

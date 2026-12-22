@@ -45,7 +45,7 @@ async function getAuthenticatedUser() {
 
     return { userId: user.id_utente };
 
-  } catch (error) {
+  } catch {
     return {
       error: NextResponse.json(
         { success: false, error: 'Sessione non valida.' },

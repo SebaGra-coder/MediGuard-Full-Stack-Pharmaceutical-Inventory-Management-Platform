@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import styles from "./ModalStyles.module.css";
 
@@ -62,14 +62,37 @@ export default function AddMedicationModal({ isOpen, onClose, onSuccess, userId,
     const [expiryMonth, setExpiryMonth] = useState("");
     const [expiryYear, setExpiryYear] = useState("");
 
+    const handleSelectDrug = useCallback((drug) => {
+        setFormData(prev => ({
+            ...prev,
+            ...drug,
+            nome: drug.denominazione || "",
+            principio: drug.principio_attivo || "",
+            forma: drug.forma ? drug.forma.toLowerCase() : "compresse",
+            dosaggio: drug.dosaggio || "",
+            aic: drug.codice_aic || "",
+            quantita: drug.quantita_confezione ? String(drug.quantita_confezione) : "",
+            quantita_totale: drug.quantita_confezione || 0,
+            scadenza: "", // Reset scadenza on new selection
+            lotto: ""
+        }));
+        setExpiryDay("");
+        setExpiryMonth("");
+        setExpiryYear("");
+        setModalSearchTerm("");
+        setModalSearchResults([]);
+    }, []);
+
     // Reset form when opening or preSelectedMedication changes
     useEffect(() => {
         if (isOpen) {
             if (preSelectedMedication) {
-                // Pre-fill with selected medication
+                // Pre-fill with selected medication; the callback updates the form after opening.
+                // eslint-disable-next-line react-hooks/set-state-in-effect
                 handleSelectDrug(preSelectedMedication);
             } else {
                 // Reset form
+                // Reset intenzionale del form all’apertura del modal.
                 setFormData({ nome: "", principio: "", forma: "compresse", dosaggio: "", quantita: "", scadenza: "", aic: "", lotto: "", quantita_totale: 0 });
                 setExpiryDay("");
                 setExpiryMonth("");
@@ -78,19 +101,12 @@ export default function AddMedicationModal({ isOpen, onClose, onSuccess, userId,
                 setModalSearchResults([]);
             }
         }
-    }, [isOpen, preSelectedMedication]);
+    }, [isOpen, preSelectedMedication, handleSelectDrug]);
 
-    // Update scadenza when parts change
-    useEffect(() => {
-        if (expiryYear && expiryMonth) {
-            // Default to day 01 if not provided
-            const day = expiryDay ? expiryDay.padStart(2, '0') : "01";
-            const month = expiryMonth.padStart(2, '0');
-            setFormData(prev => ({ ...prev, scadenza: `${expiryYear}-${month}-${day}` }));
-        } else {
-            setFormData(prev => ({ ...prev, scadenza: "" }));
-        }
-    }, [expiryDay, expiryMonth, expiryYear]);
+    // La data di scadenza è derivata dai tre campi, senza duplicare stato React.
+    const expiryDate = expiryYear && expiryMonth
+        ? `${expiryYear}-${expiryMonth.padStart(2, "0")}-${(expiryDay || "01").padStart(2, "0")}`
+        : "";
 
     // Debounce Search
     useEffect(() => {
@@ -116,26 +132,7 @@ export default function AddMedicationModal({ isOpen, onClose, onSuccess, userId,
         return () => clearTimeout(timer);
     }, [modalSearchTerm, preSelectedMedication]);
 
-    const handleSelectDrug = (drug) => {
-        setFormData(prev => ({
-            ...prev,
-            ...drug,
-            nome: drug.denominazione || "",
-            principio: drug.principio_attivo || "",
-            forma: drug.forma ? drug.forma.toLowerCase() : "compresse",
-            dosaggio: drug.dosaggio || "",
-            aic: drug.codice_aic || "",
-            quantita: drug.quantita_confezione ? String(drug.quantita_confezione) : "",
-            quantita_totale: drug.quantita_confezione || 0,
-            scadenza: "", // Reset scadenza on new selection
-            lotto: ""
-        }));
-        setExpiryDay("");
-        setExpiryMonth("");
-        setExpiryYear("");
-        setModalSearchTerm("");
-        setModalSearchResults([]);
-    };
+
 
     const handleSubmit = async () => {
         if (!userId) return;
@@ -145,7 +142,7 @@ export default function AddMedicationModal({ isOpen, onClose, onSuccess, userId,
             const payload = {
                 id_utente_proprietario: userId,
                 codice_aic: formData.aic,
-                data_scadenza: formData.scadenza,
+                data_scadenza: expiryDate,
                 quantita_rimanente: formData.quantita,
                 lotto_produzione: formData.lotto
             };
@@ -177,7 +174,7 @@ export default function AddMedicationModal({ isOpen, onClose, onSuccess, userId,
             footer={
                 <>
                     <Button variant="secondary" onClick={onClose}>Annulla</Button>
-                    <Button onClick={handleSubmit} disabled={!formData.aic || !formData.quantita || !formData.scadenza}>Salva Farmaco</Button>
+                    <Button onClick={handleSubmit} disabled={!formData.aic || !formData.quantita || !expiryDate}>Salva Farmaco</Button>
                 </>
             }
         >
@@ -313,7 +310,7 @@ export default function AddMedicationModal({ isOpen, onClose, onSuccess, userId,
                             />
                         </div>
                         <label className={styles.textXs} style={{ marginTop: '0.25rem', color: '#94a3b8', display: 'block' }}>
-                            {formData.scadenza ? `Data: ${new Date(formData.scadenza).toLocaleDateString('it-IT')}` : "Inserisci Anno e Mese"}
+                            {expiryDate ? `Data: ${new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeZone: 'UTC' }).format(new Date(expiryDate + 'T00:00:00Z'))}` : "Inserisci Anno e Mese"}
                         </label>
                     </div>
                 </div>

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import jwt from 'jsonwebtoken';
 import { prisma } from '@/lib/prisma';
+import { addCalendarDays, dateOnlyFromValue, getDateStringInTimeZone, getStartOfDayUtc, zonedDateTimeToUtc } from '@/lib/date-time.mjs';
 
 async function getAuthenticatedUser() {
   const cookieStore = await cookies();
@@ -40,7 +41,7 @@ async function getAuthenticatedUser() {
 
     return { userId: user.id_utente };
 
-  } catch (error) {
+  } catch {
     return {
       error: NextResponse.json(
         { success: false, error: 'Sessione non valida.' },
@@ -117,16 +118,40 @@ export async function POST(request) {
       );
     }
 
-    if (!id_farmaco_armadietto) {
+    if (typeof nome_utilita !== 'string' || !nome_utilita.trim()) {
       return NextResponse.json(
-        { success: false, error: "Mancanza dell'ID del farmaco nell'armadietto." },
+        { success: false, error: "Nome della terapia obbligatorio." },
         { status: 400 }
       );
     }
 
-    if (dose_singola === undefined || isNaN(parseFloat(dose_singola))) {
+    const dose = Number(dose_singola);
+    if (!Number.isFinite(dose) || dose <= 0) {
       return NextResponse.json(
-        { success: false, error: "Dose singola non valida." },
+        { success: false, error: "La dose singola deve essere un numero maggiore di zero." },
+        { status: 400 }
+      );
+    }
+
+    const isAsNeeded = Boolean(solo_al_bisogno);
+    const schedule = Array.isArray(orari) ? [...new Set(orari)] : [];
+    if (!isAsNeeded && (
+      schedule.length === 0 ||
+      schedule.some((time) => typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))
+    )) {
+      return NextResponse.json(
+        { success: false, error: "Inserisci almeno un orario valido oppure seleziona 'al bisogno'." },
+        { status: 400 }
+      );
+    }
+
+    const startDate = data_inizio ? new Date(data_inizio) : null;
+    const endDate = data_fine ? new Date(data_fine) : null;
+    if ((startDate && Number.isNaN(startDate.getTime())) ||
+        (endDate && Number.isNaN(endDate.getTime())) ||
+        (startDate && endDate && endDate < startDate)) {
+      return NextResponse.json(
+        { success: false, error: "Intervallo di date della terapia non valido." },
         { status: 400 }
       );
     }
@@ -145,96 +170,77 @@ export async function POST(request) {
       );
     }
 
-    // 5. Verifica che il farmaco appartenga all'armadietto del paziente
-    const farmaco = await prisma.farmaco_armadietto.findUnique({
-      where: {
-        id_farmaco_armadietto: id_farmaco_armadietto
-      },
-      select: {
-        id_utente_proprietario: true
-      }
-    });
+    // 5. If a cabinet medicine is selected, it must belong to this patient.
+    const medicineId = id_farmaco_armadietto || null;
+    if (medicineId) {
+      const medicine = await prisma.farmaco_armadietto.findUnique({
+        where: { id_farmaco_armadietto: medicineId },
+        select: { id_utente_proprietario: true }
+      });
 
-    if (!farmaco) {
-      return NextResponse.json(
-        { success: false, error: "Farmaco nell'armadietto non trovato." },
-        { status: 404 }
-      );
+      if (!medicine) {
+        return NextResponse.json(
+          { success: false, error: "Farmaco nell'armadietto non trovato." },
+          { status: 404 }
+        );
+      }
+      if (medicine.id_utente_proprietario !== id_paziente) {
+        return NextResponse.json(
+          { success: false, error: "Il farmaco selezionato non appartiene all'armadietto del paziente." },
+          { status: 403 }
+        );
+      }
     }
 
-    if (farmaco.id_utente_proprietario !== id_paziente) {
-      return NextResponse.json(
-        { success: false, error: "Il farmaco selezionato non appartiene all'armadietto del paziente." },
-        { status: 403 }
-      );
-    }
+    // 6. Create the therapy and its schedule atomically.
+    const nuovoPiano = await prisma.$transaction(async (tx) => {
+      const therapy = await tx.piano_terapeutico.create({
+        data: {
+          id_paziente,
+          id_farmaco_armadietto: medicineId,
+          nome_utilita: nome_utilita.trim(),
+          dose_singola: dose,
+          solo_al_bisogno: isAsNeeded,
+          terapia_attiva: terapia_attiva !== undefined ? Boolean(terapia_attiva) : true,
+          data_inizio: startDate,
+          data_fine: endDate,
+          note: note || null,
+          orari: isAsNeeded ? [] : schedule
+        }
+      });
 
-    // 6. Creazione del piano terapeutico
-    const nuovoPiano = await prisma.piano_terapeutico.create({
-      data: {
-        id_paziente: id_paziente,
-        id_farmaco_armadietto: id_farmaco_armadietto,
-        nome_utilita: nome_utilita,
-        dose_singola: parseFloat(dose_singola),
-        solo_al_bisogno: Boolean(solo_al_bisogno),
-        terapia_attiva: Boolean(terapia_attiva),
-        data_inizio: data_inizio ? new Date(data_inizio) : null,
-        data_fine: data_fine ? new Date(data_fine) : null,
-        note: note,
-        orari: orari || []
-      }
-    });
+      if (!isAsNeeded && therapy.terapia_attiva) {
+        const todayDate = getDateStringInTimeZone();
+        const startOfToday = getStartOfDayUtc(todayDate);
+        const therapyStartDate = dateOnlyFromValue(therapy.data_inizio);
+        const therapyEndDate = dateOnlyFromValue(therapy.data_fine);
+        const generationStart = therapyStartDate && therapyStartDate > todayDate
+          ? therapyStartDate
+          : todayDate;
+        const generationEnd = therapyEndDate || addCalendarDays(generationStart, 30);
 
-    // 7. Generazione iniziale delle assunzioni
-    if (
-      Array.isArray(orari) &&
-      !nuovoPiano.solo_al_bisogno &&
-      nuovoPiano.terapia_attiva
-    ) {
-      const now = new Date();
-      const startOfToday = new Date(now);
-      startOfToday.setHours(0, 0, 0, 0);
-
-      let generationStart = nuovoPiano.data_inizio
-        ? new Date(nuovoPiano.data_inizio)
-        : startOfToday;
-
-      if (generationStart < startOfToday) {
-        generationStart = startOfToday;
-      }
-
-      let generationEnd = nuovoPiano.data_fine
-        ? new Date(nuovoPiano.data_fine)
-        : new Date(generationStart.getTime() + 30 * 24 * 60 * 60 * 1000);
-
-      const intakesToCreate = [];
-      let iterDate = new Date(generationStart);
-
-      while (iterDate <= generationEnd) {
-        const dateStr = iterDate.toISOString().split('T')[0];
-
-        for (const ora of orari) {
-          const scheduledTime = new Date(`${dateStr}T${ora}:00`);
-
-          if (scheduledTime >= startOfToday) {
-            intakesToCreate.push({
-              id_terapia: nuovoPiano.id_terapia,
-              data_programmata: scheduledTime,
-              esito: null,
-              orario_effettivo: null
-            });
+        const intakesToCreate = [];
+        for (let dateStr = generationStart; dateStr <= generationEnd; dateStr = addCalendarDays(dateStr, 1)) {
+          for (const time of schedule) {
+            const scheduledTime = zonedDateTimeToUtc(dateStr, time);
+            if (scheduledTime && scheduledTime >= startOfToday) {
+              intakesToCreate.push({
+                id_terapia: therapy.id_terapia,
+                data_programmata: scheduledTime,
+                esito: null,
+                orario_effettivo: null
+              });
+            }
           }
         }
 
-        iterDate.setDate(iterDate.getDate() + 1);
+        if (intakesToCreate.length > 0) {
+          await tx.registro_assunzioni.createMany({ data: intakesToCreate });
+        }
       }
 
-      if (intakesToCreate.length > 0) {
-        await prisma.registro_assunzioni.createMany({
-          data: intakesToCreate
-        });
-      }
-    }
+      return therapy;
+    });
 
     // 8. Risposta
     return NextResponse.json({
@@ -405,8 +411,7 @@ export async function GET(request) {
             farmaco: true
           }
         },
-        assunzioni: true,
-        assunzioni_passate: true
+        assunzioni: true
       }
     });
 
@@ -471,7 +476,9 @@ export async function PUT(request) {
         id_paziente: true,
         orari: true,
         solo_al_bisogno: true,
-        terapia_attiva: true
+        terapia_attiva: true,
+        data_inizio: true,
+        data_fine: true
       }
     });
 
@@ -497,14 +504,10 @@ export async function PUT(request) {
     }
 
     // 4. Se viene cambiato il farmaco, verifica che appartenga al paziente
-    if (id_farmaco_armadietto !== undefined) {
+    if (id_farmaco_armadietto) {
       const farmaco = await prisma.farmaco_armadietto.findUnique({
-        where: {
-          id_farmaco_armadietto: id_farmaco_armadietto
-        },
-        select: {
-          id_utente_proprietario: true
-        }
+        where: { id_farmaco_armadietto },
+        select: { id_utente_proprietario: true }
       });
 
       if (!farmaco) {
@@ -513,7 +516,6 @@ export async function PUT(request) {
           { status: 404 }
         );
       }
-
       if (farmaco.id_utente_proprietario !== currentTherapy.id_paziente) {
         return NextResponse.json(
           { success: false, error: "Il farmaco selezionato non appartiene all'armadietto del paziente." },
@@ -526,7 +528,7 @@ export async function PUT(request) {
     const dataToUpdate = {};
 
     if (id_farmaco_armadietto !== undefined) {
-      dataToUpdate.id_farmaco_armadietto = id_farmaco_armadietto;
+      dataToUpdate.id_farmaco_armadietto = id_farmaco_armadietto || null;
     }
 
     if (nome_utilita !== undefined) {
@@ -534,15 +536,13 @@ export async function PUT(request) {
     }
 
     if (dose_singola !== undefined) {
-      const dose = parseFloat(dose_singola);
-
-      if (isNaN(dose)) {
+      const dose = Number(dose_singola);
+      if (!Number.isFinite(dose) || dose <= 0) {
         return NextResponse.json(
-          { success: false, error: "Dose singola non valida" },
+          { success: false, error: "La dose singola deve essere un numero maggiore di zero." },
           { status: 400 }
         );
       }
-
       dataToUpdate.dose_singola = dose;
     }
 
@@ -555,12 +555,35 @@ export async function PUT(request) {
     }
 
     // Gestione date
-    if (data_inizio !== undefined) {
-      dataToUpdate.data_inizio = data_inizio ? new Date(data_inizio) : null;
+    const parsedStart = data_inizio !== undefined
+      ? (data_inizio ? new Date(data_inizio) : null)
+      : null;
+    const parsedEnd = data_fine !== undefined
+      ? (data_fine ? new Date(data_fine) : null)
+      : null;
+
+    const effectiveStart = data_inizio !== undefined ? parsedStart : currentTherapy.data_inizio;
+    const effectiveEnd = data_fine !== undefined ? parsedEnd : currentTherapy.data_fine;
+    if ((parsedStart && Number.isNaN(parsedStart.getTime())) ||
+        (parsedEnd && Number.isNaN(parsedEnd.getTime())) ||
+        (effectiveStart && effectiveEnd && effectiveEnd < effectiveStart)) {
+      return NextResponse.json(
+        { success: false, error: "Intervallo di date della terapia non valido." },
+        { status: 400 }
+      );
     }
 
-    if (data_fine !== undefined) {
-      dataToUpdate.data_fine = data_fine ? new Date(data_fine) : null;
+    if (data_inizio !== undefined) dataToUpdate.data_inizio = parsedStart;
+    if (data_fine !== undefined) dataToUpdate.data_fine = parsedEnd;
+
+    if (nome_utilita !== undefined) {
+      if (typeof nome_utilita !== 'string' || !nome_utilita.trim()) {
+        return NextResponse.json(
+          { success: false, error: "Nome della terapia obbligatorio." },
+          { status: 400 }
+        );
+      }
+      dataToUpdate.nome_utilita = nome_utilita.trim();
     }
 
     if (note !== undefined) {
@@ -568,130 +591,116 @@ export async function PUT(request) {
     }
 
     if (orari !== undefined) {
-      dataToUpdate.orari = orari;
+      if (!Array.isArray(orari) || orari.some((time) =>
+        typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)
+      )) {
+        return NextResponse.json(
+          { success: false, error: "Gli orari della terapia non sono validi." },
+          { status: 400 }
+        );
+      }
+      dataToUpdate.orari = [...new Set(orari)];
     }
 
-    // 6. Aggiorna il piano terapeutico
-    const updatedTerapia = await prisma.piano_terapeutico.update({
-      where: { id_terapia: id_terapia },
-      data: dataToUpdate
-    });
-
-    const now = new Date();
-    const startOfToday = new Date(now);
-    startOfToday.setHours(0, 0, 0, 0);
-
-    // 7. LOGICA DI PAUSA (Attiva -> Disattiva)
-    if (
-      currentTherapy.terapia_attiva === true &&
-      updatedTerapia.terapia_attiva === false
-    ) {
-      await prisma.registro_assunzioni.deleteMany({
-        where: {
-          id_terapia: id_terapia,
-          data_programmata: { gte: startOfToday },
-          esito: null
-        }
-      });
-    }
-
-    // 8. Rigenerazione e aggiornamento del calendario
-    const finalOrari = orari !== undefined
-      ? orari
-      : currentTherapy.orari;
-
-    const finalSoloAlBisogno = solo_al_bisogno !== undefined
+    const effectiveAsNeeded = solo_al_bisogno !== undefined
       ? Boolean(solo_al_bisogno)
       : currentTherapy.solo_al_bisogno;
+    const effectiveActive = terapia_attiva !== undefined
+      ? Boolean(terapia_attiva)
+      : currentTherapy.terapia_attiva;
+    const effectiveTimes = orari !== undefined
+      ? dataToUpdate.orari
+      : (Array.isArray(currentTherapy.orari) ? [...new Set(currentTherapy.orari)] : []);
 
-    if (
-      Array.isArray(finalOrari) &&
-      !finalSoloAlBisogno &&
-      updatedTerapia.terapia_attiva
-    ) {
-      // Recupera le assunzioni future esistenti
-      const existingPending = await prisma.registro_assunzioni.findMany({
+    if (effectiveActive && !effectiveAsNeeded && effectiveTimes.length === 0) {
+      return NextResponse.json(
+        { success: false, error: "Una terapia programmata deve avere almeno un orario." },
+        { status: 400 }
+      );
+    }
+    if (effectiveAsNeeded) dataToUpdate.orari = [];
+    else if (orari === undefined && Array.isArray(currentTherapy.orari)) {
+      const normalizedExistingTimes = [...new Set(currentTherapy.orari)];
+      if (normalizedExistingTimes.length !== currentTherapy.orari.length) {
+        dataToUpdate.orari = normalizedExistingTimes;
+      }
+    }
+
+    // 6. Update the therapy and reconcile its pending schedule atomically.
+    const updatedTerapia = await prisma.$transaction(async (tx) => {
+      const updated = await tx.piano_terapeutico.update({
+        where: { id_terapia },
+        data: dataToUpdate
+      });
+
+      const todayDate = getDateStringInTimeZone();
+      const startOfToday = getStartOfDayUtc(todayDate);
+
+      const finalOrari = Array.isArray(updated.orari) ? [...new Set(updated.orari)] : [];
+      const canSchedule = updated.terapia_attiva &&
+        !updated.solo_al_bisogno &&
+        finalOrari.length > 0;
+
+      if (!canSchedule) {
+        await tx.registro_assunzioni.deleteMany({
+          where: {
+            id_terapia,
+            data_programmata: { gte: startOfToday },
+            esito: null
+          }
+        });
+        return updated;
+      }
+
+      const existingPending = await tx.registro_assunzioni.findMany({
         where: {
-          id_terapia: id_terapia,
-          data_programmata: { gte: startOfToday }
+          id_terapia,
+          data_programmata: { gte: startOfToday },
+          esito: null
         },
         orderBy: { data_programmata: 'asc' }
       });
 
-      // Calcola i nuovi orari desiderati
-      let generationStart =
-        updatedTerapia.data_inizio &&
-        new Date(updatedTerapia.data_inizio) > startOfToday
-          ? new Date(updatedTerapia.data_inizio)
-          : startOfToday;
-
-      let generationEnd = updatedTerapia.data_fine
-        ? new Date(updatedTerapia.data_fine)
-        : new Date(
-            generationStart.getTime() + 30 * 24 * 60 * 60 * 1000
-          );
+      const therapyStartDate = dateOnlyFromValue(updated.data_inizio);
+      const therapyEndDate = dateOnlyFromValue(updated.data_fine);
+      const generationStart = therapyStartDate && therapyStartDate > todayDate
+        ? therapyStartDate
+        : todayDate;
+      const generationEnd = therapyEndDate || addCalendarDays(generationStart, 30);
 
       const desiredIntakes = [];
-      let iterDate = new Date(generationStart);
-
-      while (iterDate <= generationEnd) {
-        const year = iterDate.getFullYear();
-        const month = String(iterDate.getMonth() + 1).padStart(2, '0');
-        const day = String(iterDate.getDate()).padStart(2, '0');
-        const dateStr = `${year}-${month}-${day}`;
-
-        for (const ora of finalOrari) {
-          const scheduledTime = new Date(`${dateStr}T${ora}:00`);
-          desiredIntakes.push(scheduledTime);
+      for (let dateStr = generationStart; dateStr <= generationEnd; dateStr = addCalendarDays(dateStr, 1)) {
+        for (const time of finalOrari) {
+          const scheduledTime = zonedDateTimeToUtc(dateStr, time);
+          if (scheduledTime) desiredIntakes.push(scheduledTime);
         }
-
-        iterDate.setDate(iterDate.getDate() + 1);
       }
 
-      // 9. Sincronizzazione tramite transazione
-      await prisma.$transaction(async (tx) => {
-        const maxIndex = Math.max(
-          existingPending.length,
-          desiredIntakes.length
-        );
-
-        for (let i = 0; i < maxIndex; i++) {
-          if (i < existingPending.length && i < desiredIntakes.length) {
-            // Aggiorna senza eliminare le assunzioni confermate
-            if (existingPending[i].orario_effettivo === null) {
-              await tx.registro_assunzioni.update({
-                where: {
-                  id_evento: existingPending[i].id_evento
-                },
-                data: {
-                  data_programmata: desiredIntakes[i]
-                }
-              });
+      const maxIndex = Math.max(existingPending.length, desiredIntakes.length);
+      for (let i = 0; i < maxIndex; i++) {
+        if (i < existingPending.length && i < desiredIntakes.length) {
+          await tx.registro_assunzioni.update({
+            where: { id_evento: existingPending[i].id_evento },
+            data: { data_programmata: desiredIntakes[i] }
+          });
+        } else if (i < desiredIntakes.length) {
+          await tx.registro_assunzioni.create({
+            data: {
+              id_terapia,
+              data_programmata: desiredIntakes[i],
+              esito: null,
+              orario_effettivo: null
             }
-
-          } else if (i < desiredIntakes.length) {
-            // Crea i record mancanti
-            await tx.registro_assunzioni.create({
-              data: {
-                id_terapia: id_terapia,
-                data_programmata: desiredIntakes[i],
-                esito: null
-              }
-            });
-
-          } else if (i < existingPending.length) {
-            // Elimina soltanto le assunzioni pendenti in eccesso
-            if (existingPending[i].esito === null) {
-              await tx.registro_assunzioni.delete({
-                where: {
-                  id_evento: existingPending[i].id_evento
-                }
-              });
-            }
-          }
+          });
+        } else {
+          await tx.registro_assunzioni.delete({
+            where: { id_evento: existingPending[i].id_evento }
+          });
         }
-      });
-    }
+      }
+
+      return updated;
+    });
 
     return NextResponse.json({
       success: true,
@@ -740,11 +749,11 @@ export async function DELETE(request) {
 
     // 3. Recupera la terapia e il paziente proprietario
     const terapia = await prisma.piano_terapeutico.findUnique({
-      where: {
-        id_terapia: idTerapia
-      },
-      select: {
-        id_paziente: true
+      where: { id_terapia: idTerapia },
+      include: {
+        farmaco: {
+          include: { farmaco: true }
+        }
       }
     });
 
@@ -769,23 +778,61 @@ export async function DELETE(request) {
       );
     }
 
-    // 5. Elimina il piano terapeutico
-    await prisma.piano_terapeutico.delete({
-      where: {
-        id_terapia: idTerapia
+    // 5. Archive completed/missed events and delete pending rows atomically.
+    // This also makes the DELETE endpoint safe when called without the UI's
+    // preceding /api/assunzione request.
+    const archivedCount = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id_terapia FROM "piano_terapeutico" WHERE id_terapia = ${idTerapia}::uuid FOR UPDATE`;
+      const therapyToDelete = await tx.piano_terapeutico.findUnique({
+        where: { id_terapia: idTerapia },
+        include: { farmaco: { include: { farmaco: true } } }
+      });
+      if (!therapyToDelete) throw new Error('THERAPY_NOT_FOUND');
+      const completedEvents = await tx.registro_assunzioni.findMany({
+        where: {
+          id_terapia: idTerapia,
+          esito: { not: null }
+        }
+      });
+
+      if (completedEvents.length > 0) {
+        await tx.registro_assunzioni_passate.createMany({
+          data: completedEvents.map((event) => ({
+            id_terapia: idTerapia,
+            id_evento_originale: event.id_evento,
+            id_paziente: therapyToDelete.id_paziente,
+            nome_terapia: therapyToDelete.nome_utilita,
+            dose_singola: therapyToDelete.dose_singola,
+            nome_farmaco: therapyToDelete.farmaco?.farmaco?.denominazione ?? null,
+            codice_aic: therapyToDelete.farmaco?.codice_aic ?? null,
+            data_programmata: event.data_programmata,
+            orario_effettivo: event.orario_effettivo,
+            esito: event.esito
+          }))
+        });
       }
+
+      await tx.registro_assunzioni.deleteMany({
+        where: { id_terapia: idTerapia }
+      });
+
+      await tx.piano_terapeutico.delete({
+        where: { id_terapia: idTerapia }
+      });
+
+      return completedEvents.length;
     });
 
     // 6. Conferma l'eliminazione
     return NextResponse.json({
       success: true,
-      message: "Piano terapeutico eliminato con successo"
+      message: `Piano terapeutico eliminato. Archiviate ${archivedCount} assunzioni completate o mancate.`
     }, { status: 200 });
 
   } catch (error) {
     console.error("Errore eliminazione piano:", error);
 
-    if (error.code === 'P2025') {
+    if (error.code === 'P2025' || error.message === 'THERAPY_NOT_FOUND') {
       return NextResponse.json(
         { success: false, error: "Terapia non trovata." },
         { status: 404 }

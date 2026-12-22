@@ -50,26 +50,18 @@ export default function DeleteTherapyModal({ isOpen, onClose, therapy, onSuccess
         if (!therapy) return;
 
         try {
-            // 1. Elimina o archivia prima le assunzioni associate
-            const intakeRes = await fetch(`/api/assunzione?id_terapia=${therapy.id}`, {
-                method: 'DELETE'
-            });
-
-            if (!intakeRes.ok) {
-                showToast("Impossibile eliminare le assunzioni associate", "error");
-                return;
-            }
-
-            // 2. Elimina la terapia solo se il passaggio precedente è riuscito
+            // The API archives completed/missed intakes and deletes the therapy
+            // in a single database transaction.
             const res = await fetch(`/api/terapia?id_terapia=${therapy.id}`, {
                 method: 'DELETE'
             });
+            const result = await res.json().catch(() => ({}));
 
-            if (res.ok) {
-                if (onSuccess) onSuccess("Terapia eliminata con successo");
+            if (res.ok && result.success) {
+                if (onSuccess) onSuccess(result.message || "Terapia eliminata con successo");
                 onClose();
             } else {
-                showToast("Impossibile eliminare la terapia", "error");
+                showToast(result.error || "Impossibile eliminare la terapia", "error");
             }
         } catch (e) {
             console.error(e);
@@ -94,7 +86,7 @@ export default function DeleteTherapyModal({ isOpen, onClose, therapy, onSuccess
             <ToastComponent />
             <p className={styles.textSlate500}>
                 Sei sicuro di voler eliminare la terapia <strong>{therapy.medicine}</strong>?
-                Questa azione non può essere annullata e perderai lo storico dell&apos;aderenza.
+                Le assunzioni già registrate verranno conservate nello storico del database e non saranno più mostrate nella gestione ordinaria.
             </p>
         </Modal>
     );

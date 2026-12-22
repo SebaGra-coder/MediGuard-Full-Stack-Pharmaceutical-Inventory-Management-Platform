@@ -16,8 +16,8 @@ export async function POST(request) {
       where: { email }
     });
 
-    if (!utente) {
-      return NextResponse.json({ message: 'Credenziali errate' }, { status: 401 });
+    if (!utente || !utente.account_attivo) {
+      return NextResponse.json({ message: 'Credenziali errate o account non attivo.' }, { status: 401 });
     }
 
     // 2. Verifica la password

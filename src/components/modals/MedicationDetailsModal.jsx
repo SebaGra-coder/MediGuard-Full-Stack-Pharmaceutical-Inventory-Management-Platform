@@ -59,7 +59,7 @@ export default function MedicationDetailsModal({ isOpen, onClose, farmaco }) {
                     </div>
                     <div>
                         <p className={styles.textSlate500}>Data Scadenza</p>
-                        <p className={styles.fontBold}>{new Date(farmaco.data_scadenza).toLocaleDateString()}</p>
+                        <p className={styles.fontBold}>{new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeZone: 'UTC' }).format(new Date(farmaco.data_scadenza))}</p>
                     </div>
                     <div>
                         <p className={styles.textSlate500}>Lotto Produzione</p>

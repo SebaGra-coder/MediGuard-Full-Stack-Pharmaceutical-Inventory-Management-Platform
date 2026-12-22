@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import jwt from 'jsonwebtoken';
+import { addCalendarDays, getDateStringInTimeZone, getStartOfDayUtc, getTimeStringInTimeZone } from '@/lib/date-time.mjs';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +26,7 @@ export async function GET(req) {
     if (token) {
       try {
         decoded = jwt.verify(token, process.env.JWT_SECRET);
-      } catch (err) {
+      } catch {
         return NextResponse.json({ message: 'Sessione scaduta o invalida' }, { status: 401 });
       }
     }
@@ -53,12 +54,7 @@ export async function GET(req) {
       // Inizializza selectFields
       allowedFieldsPersonal.forEach(f => {
         if (f === 'caregiver') {
-          // Se richiesto il campo caregiver, includiamo i dettagli necessari per la dashboard
-          // Calcoliamo la data di una settimana fa per filtrare le assunzioni
-          const oneWeekAgo = new Date();
-          oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
-          oneWeekAgo.setHours(0, 0, 0, 0);
-
+          // Se richiesto il campo caregiver, includiamo i dettagli necessari per la dashboard.
           selectFields[f] = {
             select: {
               id_relazione: true,
@@ -99,7 +95,17 @@ export async function GET(req) {
         }
       });
     } else if (isSearch) {
-      // Caso Ricerca -> Carica solo i campi base
+      // Account lookup is private and exact-match only. Public partial searches
+      // would make it possible to enumerate registered users and their emails.
+      if (!decoded) {
+        return NextResponse.json({ message: 'Autenticazione richiesta' }, { status: 401 });
+      }
+      if (!queryParams.email || queryParams.nome || queryParams.cognome || queryParams.id) {
+        return NextResponse.json(
+          { message: 'La ricerca account richiede un indirizzo email esatto.' },
+          { status: 400 }
+        );
+      }
       allowedFields = allowedFieldsSearch;
       allowedFieldsSearch.forEach(f => selectFields[f] = true);
     } else {
@@ -136,10 +142,10 @@ export async function GET(req) {
       // --- POST-PROCESSING per Statistiche Dashboard Caregiver ---
       // --- POST-PROCESSING per Statistiche Dashboard Caregiver ---
       if (utente && utente.caregiver && Array.isArray(utente.caregiver)) {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
         const now = new Date();
+        const todayDate = getDateStringInTimeZone(now);
+        const todayStart = getStartOfDayUtc(todayDate);
+        const weekStart = getStartOfDayUtc(addCalendarDays(todayDate, -6));
 
         utente.caregiver = await Promise.all(
           utente.caregiver.map(async (relazione) => {
@@ -154,11 +160,7 @@ export async function GET(req) {
             const canReadPlan =
               relazione.permessi_piano !== 'NIENTE';
 
-            // Intervallo temporale utilizzato dalla dashboard.
-            const oneWeekAgo = new Date();
-            oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
-            oneWeekAgo.setHours(0, 0, 0, 0);
-
+            // Intervallo temporale calcolato sul calendario italiano, non sul fuso server.
             // Carica soltanto i dati autorizzati dalla relazione.
             const [armadietto, terapie] = await Promise.all([
               canReadCabinet
@@ -182,7 +184,7 @@ export async function GET(req) {
                     assunzioni: {
                       where: {
                         data_programmata: {
-                          gte: oneWeekAgo
+                          gte: weekStart
                         }
                       }
                     }
@@ -210,10 +212,7 @@ export async function GET(req) {
             const assunzioniOggi = allAssunzioniWeek.filter(a => {
               const d = new Date(a.data_programmata);
 
-              return (
-                d >= today &&
-                d < new Date(today.getTime() + 24 * 60 * 60 * 1000)
-              );
+              return d >= todayStart && d <= now;
             });
 
             // Calcolo aderenza giornaliera.
@@ -226,13 +225,17 @@ export async function GET(req) {
               );
             }
 
-            // Calcolo aderenza settimanale.
+            // Weekly adherence counts only doses whose scheduled time has passed;
+            // future doses must not lower the patient's adherence percentage.
+            const assunzioniSettimanaScadute = allAssunzioniWeek.filter(
+              a => new Date(a.data_programmata) <= now
+            );
             let adherenceWeek = 100;
 
-            if (allAssunzioniWeek.length > 0) {
-              const taken = allAssunzioniWeek.filter(a => a.esito === true).length;
+            if (assunzioniSettimanaScadute.length > 0) {
+              const taken = assunzioniSettimanaScadute.filter(a => a.esito === true).length;
               adherenceWeek = Math.round(
-                (taken / allAssunzioniWeek.length) * 100
+                (taken / assunzioniSettimanaScadute.length) * 100
               );
             }
 
@@ -291,13 +294,13 @@ export async function GET(req) {
                 if (lastIntake?.orario_effettivo) {
                   const laDate = new Date(lastIntake.orario_effettivo);
 
-                  if (laDate.toDateString() === now.toDateString()) {
-                    lastActivity = laDate.toLocaleTimeString('it-IT', {
-                      hour: '2-digit',
-                      minute: '2-digit'
-                    });
+                  if (getDateStringInTimeZone(laDate) === todayDate) {
+                    lastActivity = getTimeStringInTimeZone(laDate);
                   } else {
-                    lastActivity = laDate.toLocaleDateString('it-IT');
+                    lastActivity = new Intl.DateTimeFormat('it-IT', {
+                      dateStyle: 'short',
+                      timeZone: 'Europe/Rome'
+                    }).format(laDate);
                   }
                 }
               }
@@ -316,12 +319,7 @@ export async function GET(req) {
             let nextDose = 'Nessuna';
 
             if (futureAssunzioni.length > 0) {
-              nextDose = new Date(
-                futureAssunzioni[0].data_programmata
-              ).toLocaleTimeString('it-IT', {
-                hour: '2-digit',
-                minute: '2-digit'
-              });
+              nextDose = getTimeStringInTimeZone(new Date(futureAssunzioni[0].data_programmata));
             } else if (alerts > 0) {
               nextDose = 'In ritardo';
             } else {
@@ -363,26 +361,9 @@ export async function GET(req) {
         );
       }
     } else {
-      const whereClause = {};
-      if (queryParams.email) whereClause.email = { contains: queryParams.email, mode: 'insensitive' };
-      if (queryParams.nome) whereClause.nome = { contains: queryParams.nome, mode: 'insensitive' };
-      if (queryParams.cognome) whereClause.cognome = { contains: queryParams.cognome, mode: 'insensitive' };
-      if (queryParams.id) {
-        const uuidRegex =
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-        if (!uuidRegex.test(queryParams.id)) {
-          return NextResponse.json(
-            { message: 'ID utente non valido' },
-            { status: 400 }
-          );
-        }
-
-        whereClause.id_utente = queryParams.id;
-      }
-
       const utenti = await prisma.utente.findMany({
-        where: whereClause,
+        where: { email: { equals: queryParams.email, mode: 'insensitive' } },
+        take: 1,
         select: selectFields
       });
       return NextResponse.json(utenti, { status: 200 });
@@ -410,7 +391,7 @@ export async function PUT(req) {
     let decoded;
     try {
       decoded = jwt.verify(token, secret);
-    } catch (err) {
+    } catch {
       return NextResponse.json({ message: 'Sessione scaduta o invalida' }, { status: 401 });
     }
 
@@ -477,7 +458,7 @@ export async function DELETE() {
     let decoded;
     try {
       decoded = jwt.verify(token, secret);
-    } catch (err) {
+    } catch {
       return NextResponse.json({ message: 'Sessione non valida o scaduta' }, { status: 401 });
     }
 
